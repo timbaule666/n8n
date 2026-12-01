@@ -256,8 +256,8 @@ Jeder Wechsel wird im Audit protokolliert.
 
 **Grenzen / offen vor dem ersten Pilotkunden:**
 - Auftragsverarbeitungsvertrag (AVV) und Datenschutzunterlagen
-- Aufbewahrung der n8n-Ausführungsdaten einstellen
-- Löschjob aktivieren
+- Aufbewahrung der n8n-Ausführungsdaten: **bewusst erst nach stabilen Pilotwochen** (Absprache 01.12.2026). Dann bei Postfach-Kopie, EPA-01, -02, -03 und SW LLM aufrufen erfolgreiche Läufe nicht mehr speichern, fehlgeschlagene weiter speichern. Bis dahin enthalten gespeicherte Ausführungen Mailinhalte (Frist laut n8n-Cloud-Tarif, zu verifizieren) – im AVV/Verzeichnis berücksichtigen.
+- Löschjob: aktiv, Vorgangsdaten 30 Tage (seit 01.12.2026)
 - Testdaten löschen
 - 1–2 Tage fehlerfreier Lauf
 - Kalender: nur der Kalender des Postfachs
