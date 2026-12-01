@@ -42,7 +42,7 @@ const ALLGEMEIN = {
 	llm_profil: beispiel.epa_config_allgemein[0].llm_profil,
 	prompt_versionen: '{"klassifizierung": "v2", "extraktion": "v1", "entwurf": "v1"}',
 	archivordner: '',
-	aufbewahrung_tage: 365,
+	aufbewahrung_tage: 30, // Standard für Pilotkunden (Absprache 01.12.2026)
 	anhang_limits: beispiel.epa_config_allgemein[0].anhang_limits,
 	leerantwort_fristverlaengerung_stunden: 24,
 	freigabe_erinnerung_stunden: 4,
