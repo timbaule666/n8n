@@ -221,3 +221,13 @@ test('Meldung bei Stornierung in einer Antwort: Eskaliert, keine weitere Rückfr
 	assert.match(html, /deaktiviert/);
 	assert.doesNotMatch(html, /nicht automatisch geändert/);
 });
+
+test('Merge: nachgereichte Menge überschreibt nicht die bekannte Ware derselben Gruppe (Live-Test 06.12.2026, V-0002)', () => {
+	const B = validiereConfig({ ...beispiel.epa_config_allgemein[0], postfach: 'a@b.de', freigeber: '["c@b.de"]' }, beispiel.epa_config_pflichtfelder).config.vorgangstypen.bestellung;
+	const pr = (w) => pf.pruefen(ex(w), B, { heute: HEUTE });
+	const alt = pr({ Bestellgegenstand: 'Schutzhandschuhe Größe 9 (Art. SH-209)', Bestellnummer: '4500-3311', Liefertermin: '2026-10-30', Liefer_PLZ: '59065', Liefer_Ort: 'Hamm', Ansprechpartner: 'Petra Lorenz' }).daten;
+	const m = a.zusammenfuehren(alt, pr({ Bestellgegenstand: 'Arbeitshandschuhe', Menge: '40 Paar', Telefon: '02381 5553907' }), B, { ...OPT, angefragt: [{ feldname: 'Menge' }, { feldname: 'Telefon' }] });
+	assert.equal(m.daten.Bestellgegenstand.wert, 'Schutzhandschuhe Größe 9 (Art. SH-209)');
+	assert.deepEqual(m.uebernommen.map((u) => u.feldname).sort(), ['Menge', 'Telefon']);
+	assert.deepEqual(m.konflikte_neu.map((k) => [k.feldname, k.neu]), [['Bestellgegenstand', 'Arbeitshandschuhe']], 'Abweichung wird gemeldet statt still übernommen');
+});

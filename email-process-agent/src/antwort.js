@@ -123,8 +123,11 @@ function zusammenfuehren(alt, neu, felder, optionen = {}) {
 
 	// Adresse neu angegeben (Härtetest final, V-0012): Fehlte ein Feld einer Gruppe (z. B. PLZ des Abholorts) und kommt
 	// es jetzt zusammen mit einem anderen Wert für ein Feld derselben Gruppe (Ort), gilt die neue Angabe als Ganzes.
+	// Nur Adressgruppen (Gruppe mit einem PLZ-Feld): In anderen Gruppen (z. B. "Bestellung" mit Ware und Menge) darf eine
+	// nachgereichte Angabe bekannte Werte nicht überschreiben (Live-Test 06.12.2026, V-0002: Menge kam, Ware wurde ersetzt).
 	const nachName = new Map((felder || []).map((f) => [f.feldname, f]));
-	const gruppeNeu = new Set(uebernommen.filter((u) => u.alt === null).map((u) => String((nachName.get(u.feldname) || {}).gruppe || '')).filter(Boolean));
+	const adressGruppen = new Set((felder || []).filter((f) => f.typ === 'plz' && f.gruppe).map((f) => String(f.gruppe)));
+	const gruppeNeu = new Set(uebernommen.filter((u) => u.alt === null).map((u) => String((nachName.get(u.feldname) || {}).gruppe || '')).filter((g) => g && adressGruppen.has(g)));
 	for (let i = konflikteNeu.length - 1; i >= 0; i--) {
 		const k = konflikteNeu[i];
 		const g = String((nachName.get(k.feldname) || {}).gruppe || '');
