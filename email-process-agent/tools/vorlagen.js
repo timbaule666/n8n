@@ -51,7 +51,8 @@ const ALLGEMEIN = {
 	freigabe_basis_url: '',
 	stille_alarm_stunden: 0,
 	uebersetzungen: '',
-	outlook_kategorien: '',
+	// Vier Outlook-Markierungen: Rot = Rückfrage wartet auf Freigabe, Gelb = wartet auf Kunde, Grün = vollständig, Blau = erledigt
+	outlook_kategorien: JSON.stringify({ 'Freigabe ausstehend': { name: 'AI Rückfragen', farbe: 'preset0' }, 'Warten auf Kunde': { name: 'AI Wartet', farbe: 'preset3' }, 'Bereit zur Bearbeitung': { name: 'AI Geprüft', farbe: 'preset4' }, Abgeschlossen: { name: 'AI Erledigt', farbe: 'preset7' } }),
 	vorgangsarten: '',
 	kalender: '',
 	log_channel_id: '',

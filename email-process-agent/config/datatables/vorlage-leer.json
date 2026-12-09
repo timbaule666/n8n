@@ -39,7 +39,7 @@
    "freigabe_basis_url": "",
    "stille_alarm_stunden": 0,
    "uebersetzungen": "",
-   "outlook_kategorien": "",
+   "outlook_kategorien": "{\"Freigabe ausstehend\":{\"name\":\"AI Rückfragen\",\"farbe\":\"preset0\"},\"Warten auf Kunde\":{\"name\":\"AI Wartet\",\"farbe\":\"preset3\"},\"Bereit zur Bearbeitung\":{\"name\":\"AI Geprüft\",\"farbe\":\"preset4\"},\"Abgeschlossen\":{\"name\":\"AI Erledigt\",\"farbe\":\"preset7\"}}",
    "vorgangsarten": "",
    "kalender": "",
    "log_channel_id": "",
