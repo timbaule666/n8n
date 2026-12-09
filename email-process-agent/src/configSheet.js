@@ -38,6 +38,7 @@ const EINSTELLUNGEN = Object.freeze([
 	['markierung_bereit', 'Outlook-Markierung "bereit"', 'sonder', 'Grüne Markierung, wenn eine Anfrage vollständig ist (leer = keine)'],
 	['markierung_rueckfrage', 'Outlook-Markierung "Rückfrage"', 'sonder', 'Rote Markierung, solange eine Rückfrage auf die Freigabe wartet (leer = keine)'],
 	['markierung_wartet', 'Outlook-Markierung "wartet"', 'sonder', 'Gelbe Markierung, wenn die Rückfrage verschickt ist und auf die Antwort des Kunden gewartet wird (leer = keine eigene Markierung)'],
+	['markierung_erledigt', 'Outlook-Markierung "erledigt"', 'sonder', 'Blaue Markierung, wenn ein Mitarbeiter in Teams auf „Erledigt“ gedrückt hat (leer = Markierung wird entfernt)'],
 ]);
 
 /** Spalten im Reiter "Pflichtfelder" (Kopfzeile). */
@@ -57,11 +58,13 @@ const PFLICHT_SPALTEN = Object.freeze([
 const FARBE_BEREIT = 'preset4';
 const FARBE_RUECKFRAGE = 'preset0';
 const FARBE_WARTET = 'preset3';
+const FARBE_ERLEDIGT = 'preset7'; // Blau
 const STATUS_BEREIT = ['Bereit zur Bearbeitung'];
 const STATUS_RUECKFRAGE = ['Freigabe ausstehend'];
 const STATUS_WARTET = ['Warten auf Kunde'];
+const STATUS_ERLEDIGT = ['Abgeschlossen'];
 // Zeilen, die in älteren Sheets fehlen dürfen (ohne sie gilt das bisherige Verhalten).
-const OPTIONAL = ['markierung_wartet', 'vorgangsnummer_im_betreff'];
+const OPTIONAL = ['markierung_wartet', 'markierung_erledigt', 'vorgangsnummer_im_betreff'];
 
 const zelle = (v) => (v === null || v === undefined ? '' : String(v)).trim();
 
@@ -103,6 +106,7 @@ function einstellungsWerte(a) {
 		markierung_bereit: name(STATUS_BEREIT),
 		markierung_rueckfrage: name(STATUS_RUECKFRAGE),
 		markierung_wartet: name(STATUS_WARTET),
+		markierung_erledigt: name(STATUS_ERLEDIGT),
 	};
 	for (const [spalte, , art] of EINSTELLUNGEN) {
 		if (art === 'sonder') continue;
@@ -404,7 +408,7 @@ function allgemeinUmsetzen(werte, alt, fehler) {
 		const gz = { ...gzAlt, tage: tageAus(werte.arbeitstage, fehler), von: zelle(werte.geschaeftszeit_von), bis: zelle(werte.geschaeftszeit_bis) };
 		neu.geschaeftszeiten = JSON.stringify(gz);
 	}
-	if ('markierung_bereit' in werte || 'markierung_rueckfrage' in werte || 'markierung_wartet' in werte) {
+	if ('markierung_bereit' in werte || 'markierung_rueckfrage' in werte || 'markierung_wartet' in werte || 'markierung_erledigt' in werte) {
 		const altKat = jsonOder(alt.outlook_kategorien, {}) || {};
 		const kat = {};
 		// Die Farbe bleibt, solange der Name gleich bleibt (Outlook kennt je Name nur eine Farbe).
@@ -421,6 +425,13 @@ function allgemeinUmsetzen(werte, alt, fehler) {
 		} else if (rueck) {
 			// Älteres Sheet ohne Zeile "wartet": wie bisher rot auch beim Warten auf den Kunden
 			setze(STATUS_WARTET, rueck, FARBE_RUECKFRAGE);
+		}
+		if ('markierung_erledigt' in werte) {
+			const erledigt = zelle(werte.markierung_erledigt);
+			if (erledigt) setze(STATUS_ERLEDIGT, erledigt, FARBE_ERLEDIGT);
+		} else {
+			// Älteres Sheet ohne Zeile "erledigt": bisherige Markierung bleibt
+			for (const st of STATUS_ERLEDIGT) if (altKat[st]) kat[st] = altKat[st];
 		}
 		neu.outlook_kategorien = Object.keys(kat).length ? JSON.stringify(kat) : '';
 	}

@@ -253,3 +253,30 @@ test('Ältere Sheets ohne Zeile "Vorgangsnummer im Betreff": kein Fehler, bisher
 		assert.equal(format.requests.filter((q) => q.setDataValidation && q.setDataValidation.range.sheetId === 1).length, 4);
 	});
 }
+
+test('Outlook-Markierung "erledigt": blau bei Abgeschlossen, ältere Sheets behalten die Markierung', () => {
+	const cs = require('../src/configSheet');
+	const cv = require('../src/configValidator');
+	const bsp = require('../config/datatables/beispiel-transport.json');
+	const kat = { 'Bereit zur Bearbeitung': { name: 'AI Geprüft', farbe: 'preset4' }, 'Freigabe ausstehend': { name: 'AI Rückfragen', farbe: 'preset0' }, 'Warten auf Kunde': { name: 'AI Wartet', farbe: 'preset3' } };
+	const ALT = { ...bsp.epa_config_allgemein[0], postfach: 'anfragen@beispiel.de', freigeber: '["dispo@beispiel.de"]', benachrichtigung: '{"kanal": "teams", "team_id": "t", "channel_id": "c"}', outlook_kategorien: JSON.stringify(kat) };
+	const PF = bsp.epa_config_pflichtfelder.map((f, i) => ({ ...f, id: i + 1 }));
+	const val = (a, p) => cv.validiereConfig({ ...a, aktiv: true }, p);
+	const inhalt = Object.fromEntries(cs.sheetInhaltBereiche(ALT, PF).map((r) => [r.titel, JSON.parse(JSON.stringify(r.zeilen))]));
+	const zeile = inhalt.Einstellungen.find((z) => z[0] === 'Outlook-Markierung "erledigt"');
+	assert.ok(zeile, 'Zeile im Sheet');
+	zeile[1] = 'AI Erledigt';
+	let r = cs.abgleichen({ allgemein: ALT, pflichtfelder: PF, reiterAllgemein: inhalt.Einstellungen, reiterBereiche: inhalt.Bereiche, validieren: val });
+	assert.deepEqual(r.fehler, []);
+	assert.deepEqual(JSON.parse(r.allgemein_update.outlook_kategorien).Abgeschlossen, { name: 'AI Erledigt', farbe: 'preset7' });
+	// älteres Sheet ohne die Zeile: vorhandene Markierung bleibt, keine Änderung
+	const mit = { ...ALT, outlook_kategorien: JSON.stringify({ ...kat, Abgeschlossen: { name: 'AI Erledigt', farbe: 'preset7' } }) };
+	const ohne = inhalt.Einstellungen.filter((z) => z[0] !== 'Outlook-Markierung "erledigt"');
+	r = cs.abgleichen({ allgemein: mit, pflichtfelder: PF, reiterAllgemein: ohne, reiterBereiche: inhalt.Bereiche, validieren: val });
+	assert.deepEqual(r.fehler, []);
+	assert.equal(r.allgemein_update.outlook_kategorien, undefined);
+	// Plan für den Status "Abgeschlossen": setzen statt entfernen
+	const k = require('../src/kategorien');
+	assert.deepEqual(k.plan({ ...kat, Abgeschlossen: { name: 'AI Erledigt', farbe: 'preset7' } }, 'Abgeschlossen').aktion, 'setzen');
+	assert.deepEqual(k.neueKategorien(['AI Geprüft', 'Privat'], k.plan({ ...kat, Abgeschlossen: { name: 'AI Erledigt', farbe: 'preset7' } }, 'Abgeschlossen')), ['Privat', 'AI Erledigt']);
+});
