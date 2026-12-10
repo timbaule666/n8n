@@ -138,3 +138,10 @@ test('Tagesbericht: genau ein Lauf (stündlich :50) sendet, 10 Min vor Geschäft
 	assert.equal(tagesberichtFaellig('2026-12-12T15:50:03.000Z', cfg).faellig, false);
 	assert.equal(tagesberichtFaellig('2026-12-25T15:50:03.000Z', cfg).faellig, false);
 });
+
+test('Tagesbericht: Vortag = vorheriger Geschäftstag (Montag -> Freitag)', () => {
+	const { tagesberichtFaellig } = require('../src/fristen');
+	const f = tagesberichtFaellig('2026-12-14T15:50:00.000Z', NRW); // Mo
+	assert.equal(f.vortag_start, '2026-12-10T23:00:00.000Z'); // Fr 11.12. 00:00 Berlin
+	assert.equal(f.vortag_ende, '2026-12-11T23:00:00.000Z');
+});

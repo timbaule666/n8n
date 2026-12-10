@@ -101,7 +101,7 @@ test('Tagesbericht: Zahlen aus dem Audit-Log von heute, Karte mit drei Kacheln',
 	];
 	const g = u.gruppieren({ kunde_id: 'k1', vorgaenge: [vg({ status: 'Warten auf Kunde' }), vg({ status: 'Freigabe ausstehend' })], jetzt: JETZT });
 	const z = u.tagesberichtZahlen({ kunde_id: 'k1', audit, gruppen: g, tag_start: TAG });
-	assert.deepEqual(z, { eingegangen: 4, neu: 2, antworten: 1, aussortiert: 1, warten: 1, erledigt: 1, offen: { freigabe: 1, bereit: 0, klaerung: 0 } });
+	assert.deepEqual(z, { eingegangen: 4, neu: 2, antworten: 1, aussortiert: 1, warten: 1, erledigt: 1, offen: { freigabe: 1, bereit: 0, klaerung: 0 }, vortag: null, dauer: null });
 	const k = u.tagesberichtKarte({ zahlen: z, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin' });
 	assert.equal(k.body[0].text, 'Tagesbericht');
 	assert.equal(k.body[1].text, 'Donnerstag, 10. Dezember 2026');
@@ -116,4 +116,40 @@ test('Tagesbericht: Zahlen aus dem Audit-Log von heute, Karte mit drei Kacheln',
 	assert.match(html, /📊 Tagesbericht/);
 	const m = html.match(/<!--EPA_KARTE:([A-Za-z0-9+/=]+)-->/);
 	assert.deepEqual(JSON.parse(Buffer.from(m[1], 'base64').toString('utf8')), k);
+});
+
+test('Tagesbericht: Vortag, Ø Dauer bis vollständig, Knöpfe in die Kanäle', () => {
+	const a = (x) => ({ kunde_id: 'k1', alt: null, ...x });
+	const audit = [
+		// Vortag (Mi 09.12.): 2 neu, 1 erledigt
+		a({ typ: 'STATUS', neu: 'Neu', vorgangs_id: 'V1', createdAt: '2026-12-09T08:00:00.000Z' }),
+		a({ typ: 'STATUS', neu: 'Neu', vorgangs_id: 'V2', createdAt: '2026-12-09T09:00:00.000Z' }),
+		a({ typ: 'STATUS', alt: 'Bereit zur Bearbeitung', neu: 'Abgeschlossen', vorgangs_id: 'V0', createdAt: '2026-12-09T10:00:00.000Z' }),
+		// heute: 3 neu; V1 (seit gestern 08:00Z) und V3 (seit heute 08:00Z) werden vollständig
+		a({ typ: 'STATUS', neu: 'Neu', vorgangs_id: 'V3', createdAt: '2026-12-10T08:00:00.000Z' }),
+		a({ typ: 'STATUS', neu: 'Neu', vorgangs_id: 'V4', createdAt: '2026-12-10T09:00:00.000Z' }),
+		a({ typ: 'STATUS', neu: 'Neu', vorgangs_id: 'V5', createdAt: '2026-12-10T09:30:00.000Z' }),
+		a({ typ: 'STATUS', alt: 'In Prüfung', neu: 'Bereit zur Bearbeitung', vorgangs_id: 'V3', createdAt: '2026-12-10T09:00:00.000Z' }),
+		a({ typ: 'STATUS', alt: 'In Prüfung', neu: 'Bereit zur Bearbeitung', vorgangs_id: 'V1', createdAt: '2026-12-10T10:00:00.000Z' }),
+	];
+	const g = u.gruppieren({ kunde_id: 'k1', vorgaenge: [], jetzt: JETZT });
+	const z = u.tagesberichtZahlen({ kunde_id: 'k1', audit, gruppen: g, tag_start: '2026-12-09T23:00:00.000Z', vortag_start: '2026-12-08T23:00:00.000Z', vortag_ende: '2026-12-09T23:00:00.000Z' });
+	assert.equal(z.eingegangen, 3);
+	assert.deepEqual({ e: z.vortag.eingegangen, r: z.vortag.erledigt }, { e: 2, r: 1 });
+	assert.deepEqual(z.dauer, { anzahl: 2, minuten: Math.round((60 + 26 * 60) / 2) });
+	const teams = { team_id: '30fdf51a-7712-457a-b4d3-a53a6143faea', kanaele: { rueckfragen: '19:abc@thread.tacv2', anfragen: '19:def@thread.tacv2' } };
+	const k = u.tagesberichtKarte({ zahlen: z, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin', teams });
+	const s = JSON.stringify(k);
+	assert.match(s, /▲ 1 mehr als am Vortag/);
+	assert.match(s, /Vortag \(Mi\., 9\. Dez\.\): 2 eingegangen · 1 erledigt/);
+	assert.match(s, /Ø 13,5 Std\. vom Eingang bis Angaben vollständig \(2 Vorgänge heute\)/);
+	assert.deepEqual(k.actions.map((x) => x.title), ['Rückfragen freigeben', 'Vollständige Anfragen']);
+	assert.equal(k.actions[0].url, 'https://teams.microsoft.com/l/channel/19%3Aabc%40thread.tacv2/2%20R%C3%BCckfragen?groupId=30fdf51a-7712-457a-b4d3-a53a6143faea');
+	// ohne Kanäle keine Knöpfe, ohne Vortag kein Vergleich
+	const ohne = u.tagesberichtKarte({ zahlen: { ...z, vortag: null, dauer: null }, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin', teams: { team_id: 'x' } });
+	assert.equal(ohne.actions, undefined);
+	assert.doesNotMatch(JSON.stringify(ohne), /Vortag|Ø/);
+	// Kanalnamen wie src/kanaele.js
+	const namen = require('../src/kanaele').KANAELE.map((x) => [x.art, x.name]);
+	for (const kn of u.KNOPF_KANAELE) assert.ok(namen.some(([art, name]) => art === kn.art && name === kn.name));
 });

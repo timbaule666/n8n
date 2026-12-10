@@ -174,7 +174,8 @@ function berechneFrist(start, stunden, cfg) {
  * Tagesbericht (EPA-13): fällig am Geschäftstag `vorlaufMinuten` vor Ende der Geschäftszeit.
  * EPA-13 läuft im Takt von `taktMinuten` (stündlich :50); das Fenster ist genau einen Takt lang, damit pro Tag
  * genau ein Lauf sendet: [Sendezeit − (Takt − Toleranz), Sendezeit + Toleranz).
- * @returns {{ faellig: boolean, senden_um: string, tag_start: string }} tag_start = Tagesbeginn (UTC-ISO) in der Zeitzone des Kunden
+ * @returns {{ faellig, senden_um, tag_start, vortag_start, vortag_ende }} Tagesgrenzen als UTC-ISO in der Zeitzone des Kunden;
+ *   vortag_* = vorheriger Geschäftstag (null, wenn in 14 Tagen keiner)
  */
 function tagesberichtFaellig(zeitpunkt, cfg, { vorlaufMinuten = 10, taktMinuten = 60, toleranzMinuten = 5 } = {}) {
 	const z = zeitConfig(cfg);
@@ -182,10 +183,20 @@ function tagesberichtFaellig(zeitpunkt, cfg, { vorlaufMinuten = 10, taktMinuten 
 	const senden = d.set({ ...z.bis, second: 0, millisecond: 0 }).minus({ minutes: vorlaufMinuten });
 	const ab = senden.minus({ minutes: taktMinuten - toleranzMinuten });
 	const bis = senden.plus({ minutes: toleranzMinuten });
+	const cache = {};
+	const heute = d.startOf('day');
+	// Vorheriger Geschäftstag (für den Vergleich auf der Karte), höchstens 14 Tage zurück.
+	let vortag = null;
+	for (let i = 1; i <= 14 && !vortag; i++) {
+		const t = heute.minus({ days: i });
+		if (istArbeitstag(t, z, cache)) vortag = t;
+	}
 	return {
-		faellig: istArbeitstag(d, z, {}) && d >= ab && d < bis,
+		faellig: istArbeitstag(d, z, cache) && d >= ab && d < bis,
 		senden_um: senden.toISO(),
-		tag_start: d.startOf('day').toUTC().toISO(),
+		tag_start: heute.toUTC().toISO(),
+		vortag_start: vortag ? vortag.toUTC().toISO() : null,
+		vortag_ende: vortag ? vortag.plus({ days: 1 }).toUTC().toISO() : null,
 	};
 }
 

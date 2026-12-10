@@ -212,24 +212,64 @@ function zusammenfassung({ gruppen, link: url, ablauf, zone }) {
 
 /**
  * Zahlen für den Tagesbericht eines Kunden.
- * Eingegangen = Mails seit tag_start laut epa_audit_log: neue Vorgänge (STATUS → "Neu"), Kundenantworten
+ * Eingegangen = Mails im Zeitraum laut epa_audit_log: neue Vorgänge (STATUS → "Neu"), Kundenantworten
  * (ZUORDNUNG) und aussortierte Mails (Abwesenheitsnotiz, Blockliste …; ohne eigene Mails und Duplikate).
- * Erledigt = Vorgänge, die seit tag_start auf "Abgeschlossen" gesetzt wurden. Warten auf Antwort = aktueller Stand.
+ * Erledigt = Vorgänge, die im Zeitraum auf "Abgeschlossen" gesetzt wurden. Warten auf Antwort = aktueller Stand.
+ * Vortag = vorheriger Geschäftstag [vortag_start, vortag_ende). Dauer = Ø Zeit vom Anlegen des Vorgangs bis
+ * "Bereit zur Bearbeitung" für die Vorgänge, die heute vollständig wurden (Anlage muss im gelesenen Audit liegen).
  */
-function tagesberichtZahlen({ kunde_id, audit, gruppen, tag_start }) {
-	const ab = ms(tag_start);
-	const heute = (audit || []).filter((a) => a && a.kunde_id === kunde_id && ms(a.createdAt) >= ab);
-	const neu = heute.filter((a) => a.typ === 'STATUS' && a.neu === 'Neu' && !a.alt).length;
-	const antworten = heute.filter((a) => a.typ === 'ZUORDNUNG').length;
-	const aussortiert = heute.filter((a) => a.typ === 'SYSTEM' && /^nicht verarbeitet: /.test(String(a.neu || '')) && a.neu !== 'nicht verarbeitet: eigene_mail').length;
-	const erledigt = new Set(heute.filter((a) => a.typ === 'STATUS' && a.neu === 'Abgeschlossen').map((a) => a.vorgangs_id)).size;
+function tagesberichtZahlen({ kunde_id, audit, gruppen, tag_start, vortag_start, vortag_ende }) {
+	const eigene = (audit || []).filter((a) => a && a.kunde_id === kunde_id);
+	const zeitraum = (von, bis) => eigene.filter((a) => ms(a.createdAt) >= ms(von) && (bis ? ms(a.createdAt) < ms(bis) : true));
+	const zaehle = (rows) => {
+		const neu = rows.filter((a) => a.typ === 'STATUS' && a.neu === 'Neu' && !a.alt).length;
+		const antworten = rows.filter((a) => a.typ === 'ZUORDNUNG').length;
+		const aussortiert = rows.filter((a) => a.typ === 'SYSTEM' && /^nicht verarbeitet: /.test(String(a.neu || '')) && a.neu !== 'nicht verarbeitet: eigene_mail').length;
+		const erledigt = new Set(rows.filter((a) => a.typ === 'STATUS' && a.neu === 'Abgeschlossen').map((a) => a.vorgangs_id)).size;
+		return { eingegangen: neu + antworten + aussortiert, neu, antworten, aussortiert, erledigt };
+	};
+	const heute = zeitraum(tag_start);
+	const h = zaehle(heute);
+	const vortag = vortag_start && vortag_ende ? { ...zaehle(zeitraum(vortag_start, vortag_ende)), start: vortag_start } : null;
+	const angelegt = {};
+	for (const a of eigene) if (a.typ === 'STATUS' && a.neu === 'Neu' && !a.alt && a.vorgangs_id && !(a.vorgangs_id in angelegt)) angelegt[a.vorgangs_id] = ms(a.createdAt);
+	const bereit = {};
+	for (const a of heute) if (a.typ === 'STATUS' && a.neu === 'Bereit zur Bearbeitung' && a.vorgangs_id && !(a.vorgangs_id in bereit)) bereit[a.vorgangs_id] = ms(a.createdAt);
+	const dauern = Object.entries(bereit).filter(([v, t]) => Number.isFinite(angelegt[v]) && t >= angelegt[v]).map(([v, t]) => (t - angelegt[v]) / 60000);
 	const z = zaehlen(gruppen);
 	return {
-		eingegangen: neu + antworten + aussortiert, neu, antworten, aussortiert,
+		...h,
 		warten: z.kunde || 0,
-		erledigt,
 		offen: { freigabe: z.freigabe || 0, bereit: z.bereit || 0, klaerung: z.klaerung || 0 },
+		vortag,
+		dauer: dauern.length ? { anzahl: dauern.length, minuten: Math.round(dauern.reduce((x, y) => x + y, 0) / dauern.length) } : null,
 	};
+}
+
+/** "45 Min.", "2,5 Std.", "3,2 Tage" */
+function dauerText(min) {
+	if (min < 60) return `${Math.max(1, Math.round(min))} Min.`;
+	if (min < 2880) return `${(Math.round(min / 6) / 10).toLocaleString('de-DE')} Std.`;
+	return `${(Math.round(min / 144) / 10).toLocaleString('de-DE')} Tage`;
+}
+
+function vergleich(heute, vortag) {
+	const d = heute - vortag;
+	if (d > 0) return `▲ ${d} mehr als am Vortag`;
+	if (d < 0) return `▼ ${-d} weniger als am Vortag`;
+	return 'gleich viele wie am Vortag';
+}
+
+// Teams-Kanäle für die Knöpfe (Namen wie src/kanaele.js KANAELE; test/uebersicht.test.js prüft das).
+const KNOPF_KANAELE = Object.freeze([
+	{ art: 'rueckfragen', name: '2 Rückfragen', titel: 'Rückfragen freigeben' },
+	{ art: 'anfragen', name: '1 Vollständige Anfragen', titel: 'Vollständige Anfragen' },
+]);
+
+/** Teams-Deeplink auf einen Kanal. */
+function kanalLink(team_id, channel_id, name) {
+	if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(team_id || '')) || !/^19:[^\s/?#]+$/.test(String(channel_id || ''))) return null;
+	return `https://teams.microsoft.com/l/channel/${encodeURIComponent(channel_id)}/${encodeURIComponent(name)}?groupId=${team_id}`;
 }
 
 const TAGE = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
@@ -240,6 +280,10 @@ function datumLang(iso, zone) {
 		const teile = Object.fromEntries(new Intl.DateTimeFormat('de-DE', { timeZone: zone || 'Europe/Berlin', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).formatToParts(d).map((p) => [p.type, p.value]));
 		return `${teile.weekday}, ${teile.day}. ${teile.month} ${teile.year}`;
 	} catch (e) { return `${TAGE[new Date(iso).getUTCDay()]}, ${new Date(iso).toISOString().slice(0, 10)}`; }
+}
+
+function datumKurz(iso, zone) {
+	try { return new Intl.DateTimeFormat('de-DE', { timeZone: zone || 'Europe/Berlin', weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(iso)); } catch (e) { return String(iso).slice(0, 10); }
 }
 
 function mehrzahl(n, eins, viele) {
@@ -259,7 +303,7 @@ function kachelWerte(z) {
 }
 
 /** Adaptive Card 1.4 "Tagesbericht": eingegangene Emails, darunter vier Kacheln wie die Outlook-Markierungen. */
-function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url }) {
+function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url, teams }) {
 	const tb = (text, extra) => ({ type: 'TextBlock', text, wrap: true, ...(extra || {}) });
 	const w = kachelWerte(z);
 	const teile = [];
@@ -270,6 +314,7 @@ function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url }) {
 		tb('Tagesbericht', { size: 'large', weight: 'bolder', spacing: 'None' }),
 		tb(datumLang(jetzt, zone), { isSubtle: true, spacing: 'None' }),
 		tb(`**${z.eingegangen}** ${z.eingegangen === 1 ? 'Email' : 'Emails'} heute eingegangen${teile.length ? ` (${teile.join(' · ')})` : ''}`, { spacing: 'Medium' }),
+		...(z.vortag ? [tb(vergleich(z.eingegangen, z.vortag.eingegangen), { size: 'small', isSubtle: true, spacing: 'None' })] : []),
 		{ type: 'ColumnSet', spacing: 'Medium', separator: true, columns: KACHELN.map((k) => ({
 			type: 'Column', width: 'stretch', items: [
 				tb(String(w[k.key]), { size: 'extraLarge', weight: 'bolder', color: k.farbe, horizontalAlignment: 'center', spacing: 'None' }),
@@ -277,15 +322,26 @@ function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url }) {
 			],
 		})) },
 	];
+	const fuss = [];
+	if (z.vortag) fuss.push(`Vortag (${datumKurz(z.vortag.start, zone)}): ${z.vortag.eingegangen} eingegangen · ${z.vortag.erledigt} erledigt`);
+	if (z.dauer) fuss.push(`⏱ Ø ${dauerText(z.dauer.minuten)} vom Eingang bis Angaben vollständig (${mehrzahl(z.dauer.anzahl, 'Vorgang', 'Vorgänge')} heute)`);
+	if (fuss.length) body.push({ type: 'Container', separator: true, spacing: 'Medium', items: fuss.map((t, i) => tb(t, { size: 'small', isSubtle: true, spacing: i ? 'Small' : 'None' })) });
 	if (z.offen.klaerung) body.push(tb(`Außerdem ${z.offen.klaerung === 1 ? 'braucht 1 Vorgang' : `brauchen ${z.offen.klaerung} Vorgänge`} eine Entscheidung (Kanal „Bitte ansehen“).`, { size: 'small', isSubtle: true, spacing: 'Medium' }));
 	const karte = { type: 'AdaptiveCard', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', version: '1.4', body };
-	if (url && /^https:\/\//.test(url)) karte.actions = [{ type: 'Action.OpenUrl', title: 'Alle Vorgänge ansehen', url }];
+	const actions = [];
+	const k = (teams && teams.kanaele) || {};
+	for (const kn of KNOPF_KANAELE) {
+		const l = kanalLink(teams && teams.team_id, k[kn.art], kn.name);
+		if (l) actions.push({ type: 'Action.OpenUrl', title: kn.titel, url: l });
+	}
+	if (url && /^https:\/\//.test(url)) actions.push({ type: 'Action.OpenUrl', title: 'Alle Vorgänge ansehen', url });
+	if (actions.length) karte.actions = actions;
 	return karte;
 }
 
 /** Teams-Meldung: Text (Rückfall, falls Teams die Karte ablehnt) plus Karte im Marker <!--EPA_KARTE:base64-->. */
-function tagesbericht({ zahlen: z, jetzt, zone, link: url }) {
-	const karte = tagesberichtKarte({ zahlen: z, jetzt, zone, link: url });
+function tagesbericht({ zahlen: z, jetzt, zone, link: url, teams }) {
+	const karte = tagesberichtKarte({ zahlen: z, jetzt, zone, link: url, teams });
 	const w = kachelWerte(z);
 	const text = [
 		`<b>📊 Tagesbericht ${esc(datumLang(jetzt, zone))}</b>`,
@@ -297,5 +353,5 @@ function tagesbericht({ zahlen: z, jetzt, zone, link: url }) {
 
 module.exports = {
 	BETREIBER, LINK_TAGE, PFAD, GRUPPEN, SEITE_AKTIV, tokenErzeugen, tokenHash, istGueltigesToken, link, zugangZeile, zugangPruefen,
-	gruppieren, zaehlen, esc, seite, seiteMeldung, zusammenfassung, tagesberichtZahlen, tagesberichtKarte, tagesbericht,
+	gruppieren, zaehlen, esc, seite, seiteMeldung, zusammenfassung, tagesberichtZahlen, tagesberichtKarte, tagesbericht, kanalLink, KNOPF_KANAELE,
 };
