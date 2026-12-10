@@ -306,15 +306,18 @@ function kachelWerte(z) {
 function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url, teams }) {
 	const tb = (text, extra) => ({ type: 'TextBlock', text, wrap: true, ...(extra || {}) });
 	const w = kachelWerte(z);
-	const teile = [];
-	if (z.neu) teile.push(mehrzahl(z.neu, 'neue Anfrage', 'neue Anfragen'));
-	if (z.antworten) teile.push(mehrzahl(z.antworten, 'Kundenantwort', 'Kundenantworten'));
-	if (z.aussortiert) teile.push(`${z.aussortiert} aussortiert (z. B. Abwesenheitsnotiz)`);
+	const arten = [
+		{ title: 'Neue Anfragen', value: String(z.neu) },
+		{ title: 'Kundenantworten', value: String(z.antworten) },
+		...(z.aussortiert ? [{ title: 'Aussortiert (z. B. Abwesenheitsnotiz)', value: String(z.aussortiert) }] : []),
+	];
+	const trend = z.vortag ? z.eingegangen - z.vortag.eingegangen : null;
 	const body = [
 		tb('Tagesbericht', { size: 'large', weight: 'bolder', spacing: 'None' }),
 		tb(datumLang(jetzt, zone), { isSubtle: true, spacing: 'None' }),
-		tb(`**${z.eingegangen}** ${z.eingegangen === 1 ? 'Email' : 'Emails'} heute eingegangen${teile.length ? ` (${teile.join(' · ')})` : ''}`, { spacing: 'Medium' }),
-		...(z.vortag ? [tb(vergleich(z.eingegangen, z.vortag.eingegangen), { size: 'small', isSubtle: true, spacing: 'None' })] : []),
+		tb(`${z.eingegangen} ${z.eingegangen === 1 ? 'Email' : 'Emails'} heute eingegangen`, { size: 'medium', weight: 'bolder', spacing: 'Medium' }),
+		...(trend === null ? [] : [tb(vergleich(z.eingegangen, z.vortag.eingegangen), { size: 'small', spacing: 'None', ...(trend > 0 ? { color: 'good' } : trend < 0 ? { color: 'attention' } : { isSubtle: true }) })]),
+		{ type: 'FactSet', spacing: 'Small', facts: arten },
 		{ type: 'ColumnSet', spacing: 'Medium', separator: true, columns: KACHELN.map((k) => ({
 			type: 'Column', width: 'stretch', items: [
 				tb(String(w[k.key]), { size: 'extraLarge', weight: 'bolder', color: k.farbe, horizontalAlignment: 'center', spacing: 'None' }),

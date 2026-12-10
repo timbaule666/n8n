@@ -105,11 +105,12 @@ test('Tagesbericht: Zahlen aus dem Audit-Log von heute, Karte mit drei Kacheln',
 	const k = u.tagesberichtKarte({ zahlen: z, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin' });
 	assert.equal(k.body[0].text, 'Tagesbericht');
 	assert.equal(k.body[1].text, 'Donnerstag, 10. Dezember 2026');
-	assert.equal(k.body[2].text, '**4** Emails heute eingegangen (2 neue Anfragen · 1 Kundenantwort · 1 aussortiert (z. B. Abwesenheitsnotiz))');
-	assert.deepEqual(k.body[3].columns.map((c) => [c.items[0].text, c.items[1].text, c.items[0].color]), [
+	assert.equal(k.body[2].text, '4 Emails heute eingegangen');
+	assert.deepEqual(k.body[3].facts, [{ title: 'Neue Anfragen', value: '2' }, { title: 'Kundenantworten', value: '1' }, { title: 'Aussortiert (z. B. Abwesenheitsnotiz)', value: '1' }]);
+	assert.deepEqual(k.body[4].columns.map((c) => [c.items[0].text, c.items[1].text, c.items[0].color]), [
 		['1', 'Rückfrage freigeben', 'attention'], ['1', 'Warte auf Antwort', 'warning'], ['0', 'Angaben vollständig', 'good'], ['1', 'Erledigt', 'accent'],
 	]);
-	assert.equal(k.body.length, 4);
+	assert.equal(k.body.length, 5);
 	assert.equal(k.actions, undefined);
 	assert.doesNotMatch(JSON.stringify(k), /Melanie|mb@x\.de|Paletten/);
 	const html = u.tagesbericht({ zahlen: z, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin' });
@@ -140,7 +141,12 @@ test('Tagesbericht: Vortag, Ø Dauer bis vollständig, Knöpfe in die Kanäle', 
 	const teams = { team_id: '30fdf51a-7712-457a-b4d3-a53a6143faea', kanaele: { rueckfragen: '19:abc@thread.tacv2', anfragen: '19:def@thread.tacv2' } };
 	const k = u.tagesberichtKarte({ zahlen: z, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin', teams });
 	const s = JSON.stringify(k);
-	assert.match(s, /▲ 1 mehr als am Vortag/);
+	assert.deepEqual([k.body[3].text, k.body[3].color], ['▲ 1 mehr als am Vortag', 'good']);
+	assert.deepEqual(k.body[4].facts.map((f) => f.title), ['Neue Anfragen', 'Kundenantworten']);
+	const weniger = u.tagesberichtKarte({ zahlen: { ...z, vortag: { ...z.vortag, eingegangen: 5 } }, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin' });
+	assert.deepEqual([weniger.body[3].text, weniger.body[3].color], ['▼ 2 weniger als am Vortag', 'attention']);
+	const gleich = u.tagesberichtKarte({ zahlen: { ...z, vortag: { ...z.vortag, eingegangen: 3 } }, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin' });
+	assert.deepEqual([gleich.body[3].color, gleich.body[3].isSubtle], [undefined, true]);
 	assert.match(s, /Vortag \(Mi\., 9\. Dez\.\): 2 eingegangen · 1 erledigt/);
 	assert.match(s, /Ø 13,5 Std\. vom Eingang bis Angaben vollständig \(2 Vorgänge heute\)/);
 	assert.deepEqual(k.actions.map((x) => x.title), ['Rückfragen freigeben', 'Vollständige Anfragen']);
