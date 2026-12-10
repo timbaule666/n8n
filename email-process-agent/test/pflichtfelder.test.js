@@ -209,3 +209,22 @@ test('PLZ je Land (validierungsregel.laender) und PLZ-Verzeichnis', () => {
 	const bekannt = pf.pruefen({ Start_PLZ: { wert: '44135' } }, felder, { plzInfo: { ok: true, plz_info: { 44135: { gefunden: true } } } });
 	assert.equal(bekannt.daten.Start_PLZ.wert, '44135');
 });
+
+test('Datum nur mit genanntem Tag: Monat oder Zeitraum gilt als nicht genannt', () => {
+	const pf = require('../src/pflichtfelder');
+	assert.equal(pf.datumImText('2027-01-01', 'Wir planen ab Januar zusätzliche Stellplätze.'), false);
+	assert.equal(pf.datumImText('2026-12-01', 'Anfang Dezember wäre gut'), false);
+	assert.equal(pf.datumImText('2026-03-15', 'Mitte März'), false);
+	assert.equal(pf.datumImText('2026-01-05', 'in KW 2'), false);
+	for (const t of ['am 18.12.2026', 'am 18.12.', 'am 18. Dezember', 'on December 18th', 'on 18th of December', '18/12/2026', '2026-12-18', 'am Dienstag, 18.12., um 10 Uhr'])
+		assert.equal(pf.datumImText('2026-12-18', t), true, t);
+	assert.equal(pf.datumImText('2026-12-01', 'am 11.12.'), false, 'anderer Tag');
+	assert.equal(pf.datumImText('2026-01-05', 'am 5.12.'), false, 'anderer Monat');
+	assert.equal(pf.datumImText('2026-12-18', ''), true, 'ohne Quelltext keine Prüfung');
+	const felder = [{ feldname: 'Wunschtermin', anzeigename: 'Wunschtermin', typ: 'datum', pflicht: true, reihenfolge: 1 }];
+	const r = pf.pruefen({ Wunschtermin: { wert: '2027-01-01', quelle: 'Mailtext', konfidenz: 0.8 } }, felder, { heute: '2026-12-10', quelltext: 'Besichtigung ab Januar gewünscht' });
+	assert.equal(r.vollstaendig, false);
+	assert.match(r.fehlende[0].grund, /steht so nicht in der Mail/);
+	const ok = pf.pruefen({ Wunschtermin: { wert: '2026-12-15', quelle: 'Mailtext', konfidenz: 0.9 } }, felder, { heute: '2026-12-10', quelltext: 'am liebsten am 15.12.2026' });
+	assert.equal(ok.daten.Wunschtermin.wert, '2026-12-15');
+});

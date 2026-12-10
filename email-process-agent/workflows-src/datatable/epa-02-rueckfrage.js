@@ -166,8 +166,8 @@ const erneutBauen = () => {
 	return { text: r.vorige.entwurf_text, html: entwurf.zuHtml(r.vorige.entwurf_text, teile, referenz), abschluss: r.vorige.abschluss || entwurf.abschlussText(cfg), fallback: false, pruefung: [] };
 };
 const e = erneut ? erneutBauen() : erinnerung
-	? entwurf.erinnerungBauen({ config: cfg, felder, fehlende: r.fehlende, name: r.name, referenz })
-	: entwurf.entwurfBauen(huelle, { config: cfg, felder, fehlende: r.fehlende, name: r.name, referenz });
+	? entwurf.erinnerungBauen({ config: cfg, felder, fehlende: r.fehlende, name: r.name, referenz, daten: v.extrahierte_daten })
+	: entwurf.entwurfBauen(huelle, { config: cfg, felder, fehlende: r.fehlende, name: r.name, referenz, daten: v.extrahierte_daten });
 // Kanal "Rückfragen" eingerichtet: ein Link für alle Freigeber (Name wird auf der Seite gewählt).
 const tokens = freigabe.linkEmpfaenger(config).map((f) => ({ freigeber: f, ...freigabe.tokenErzeugen(crypto) }));
 return [{ json: {

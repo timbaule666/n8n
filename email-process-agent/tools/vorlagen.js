@@ -40,7 +40,7 @@ const ALLGEMEIN = {
 	konfidenz_schwelle: 0.75,
 	zuordnung_schwellen: '{"eindeutig": 80, "abstand": 50, "neu": 40}',
 	llm_profil: beispiel.epa_config_allgemein[0].llm_profil,
-	prompt_versionen: '{"klassifizierung": "v2", "extraktion": "v1", "entwurf": "v1"}',
+	prompt_versionen: '{"klassifizierung": "v5", "extraktion": "v3", "entwurf": "v1"}',
 	archivordner: '',
 	aufbewahrung_tage: 30, // Standard für Pilotkunden (Absprache 01.12.2026)
 	anhang_limits: beispiel.epa_config_allgemein[0].anhang_limits,

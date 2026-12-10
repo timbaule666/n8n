@@ -171,3 +171,24 @@ test('Reklamation: Hülle mit Zusage von Ersatz oder Gutschrift wird abgelehnt',
 		assert.ok(Array.isArray(p) && p.some((f) => /verbotenes Wort/.test(f)), satz);
 	}
 });
+
+test('Ab Runde 2: bereits erhaltene Angaben werden bestätigt, gefragt wird nur nach dem Rest', () => {
+	const daten = {
+		Abholdatum: { wert: '2026-12-18', nachgefordert: true, runde: 1 },
+		Gewicht_kg: { wert: 850, nachgefordert: true, runde: 1 },
+		Telefon: { wert: '02215558314', roh: '0221 5558314', nachgefordert: true, runde: 1 },
+		Start_PLZ: { wert: '50667' },
+	};
+	const fehlende = [{ feldname: 'Telefon' }];
+	const r = e.entwurfBauen(GUT, { config: CONFIG, felder: FELDER, fehlende: [{ feldname: 'Ansprechpartner' }], name: '', daten });
+	assert.match(r.text, /bereits erhalten: .*Abholdatum.*: 18\.12\.2026; .*: 850; .*: 0221 5558314\./);
+	assert.doesNotMatch(r.text, /50667/, 'Angaben aus der ersten Mail werden nicht wiederholt');
+	assert.ok(r.text.indexOf('bereits erhalten') > r.text.indexOf('- '), 'nach der Liste der offenen Angaben');
+	assert.ok(r.html.includes('bereits erhalten'));
+	assert.doesNotMatch(e.erhaltenText(daten, FELDER, fehlende, CONFIG), /0221/, 'noch offenes Feld wird nicht als erhalten genannt');
+	assert.equal(e.erhaltenText({ Start_PLZ: { wert: '50667' } }, FELDER, [], CONFIG), '', 'Runde 1: keine Zeile');
+	assert.doesNotMatch(e.entwurfBauen(GUT, { config: CONFIG, felder: FELDER, fehlende, name: '' }).text, /erhalten/);
+	assert.match(e.erhaltenText(daten, FELDER, [], { ...CONFIG, anrede_stil: 'Du' }), /^Danke, diese Angaben haben wir schon erhalten/);
+	assert.equal(e.erhaltenText(daten, FELDER, [], { ...CONFIG, sprache: 'en' }), 'Thank you, we have already received the information you sent us.');
+	assert.match(e.erinnerungBauen({ config: CONFIG, felder: FELDER, fehlende, name: '', daten }).text, /bereits erhalten/);
+});

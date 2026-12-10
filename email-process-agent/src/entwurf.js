@@ -102,6 +102,30 @@ function bausteine(fehlende, felder, textbausteine, sprache) {
 	return out;
 }
 
+/**
+ * Ab der zweiten Runde: kurze Bestätigung der Angaben, die der Kunde auf frühere Rückfragen schon geliefert hat
+ * (Felder mit Markierung nachgefordert, src/antwort.js). Fest aus den Daten, nie von der KI. Der Kunde sieht so,
+ * was angekommen ist, und die neue Rückfrage nennt nur noch, was fehlt.
+ * Englisch ohne Werte und Feldnamen (die Anzeigenamen sind deutsch).
+ * @returns {string} leer, wenn nichts nachgeliefert wurde
+ */
+function erhaltenText(daten, felder, fehlende, config) {
+	const d = daten && typeof daten === 'object' ? daten : {};
+	const offen = new Set((fehlende || []).map((f) => f && f.feldname));
+	const c = config || {};
+	const liste = [];
+	for (const f of felder || []) {
+		const e = d[f.feldname];
+		if (!e || e.nachgefordert !== true || offen.has(f.feldname) || e.wert === null || e.wert === undefined || e.wert === '') continue;
+		const w = wertText(f.typ === 'telefon' && e.roh ? e.roh : e.wert, f);
+		if (w) liste.push(`${normalisiereLeerraum(f.anzeigename || f.feldname)}: ${w}`);
+	}
+	if (!liste.length) return '';
+	if (c.sprache === 'en') return 'Thank you, we have already received the information you sent us.';
+	const teil = liste.slice(0, 8).join('; ') + (liste.length > 8 ? '; …' : '');
+	return c.anrede_stil === 'Du' ? `Danke, diese Angaben haben wir schon erhalten: ${teil}.` : `Vielen Dank, diese Angaben haben wir bereits erhalten: ${teil}.`;
+}
+
 /** Template-Gerüst ohne LLM (Fallback). */
 function vorlage({ anrede_stil: stil, sprache }, name) {
 	const n = sichererName(name);
@@ -190,8 +214,9 @@ function esc(s) {
 }
 
 /** Editierbarer Teil als Text (für Vorschau und Bearbeiten-Formular). */
-function bearbeitbarerText(huelle, bs) {
-	return [normalisiereLeerraum(huelle.anrede), '', normalisiereLeerraum(huelle.einleitung), '', ...bs.map((b) => `- ${b.text}`), '', normalisiereLeerraum(huelle.schluss)].join('\n');
+function bearbeitbarerText(huelle, bs, erhalten) {
+	const e = normalisiereLeerraum(erhalten);
+	return [normalisiereLeerraum(huelle.anrede), '', normalisiereLeerraum(huelle.einleitung), '', ...bs.map((b) => `- ${b.text}`), '', ...(e ? [e, ''] : []), normalisiereLeerraum(huelle.schluss)].join('\n');
 }
 
 /** Fester Abschluss: Signatur und KI-Hinweis (nie vom LLM, nie im Formular änderbar). */
@@ -235,21 +260,21 @@ function zuHtml(text, config, referenz) {
  * @param {object|null} llmHuelle { anrede, einleitung, schluss } oder null (LLM fehlgeschlagen)
  * @returns {{ text, html, abschluss, bausteine, fallback, pruefung }}
  */
-function entwurfBauen(llmHuelle, { config, felder, fehlende, name, referenz }) {
+function entwurfBauen(llmHuelle, { config, felder, fehlende, name, referenz, daten }) {
 	const bs = bausteine(fehlende, felder, config.textbausteine, config.sprache);
 	if (!bs.length) throw new Error('Keine fehlenden Felder: keine Rückfrage nötig');
 	const pruefung = llmHuelle ? huellePruefen(llmHuelle, config) : ['LLM-Entwurf nicht verfügbar'];
 	const fallback = pruefung.length > 0;
 	const huelle = fallback ? vorlage(config, name) : llmHuelle;
-	const text = bearbeitbarerText(huelle, bs);
+	const text = bearbeitbarerText(huelle, bs, erhaltenText(daten, felder, fehlende, config));
 	return { text, html: zuHtml(text, config, referenz), abschluss: abschlussText(config), bausteine: bs, fallback, pruefung };
 }
 
 /** Erinnerungs-Entwurf: Template-Hülle, feste Bausteine der noch offenen Felder, fester Abschluss. */
-function erinnerungBauen({ config, felder, fehlende, name, referenz }) {
+function erinnerungBauen({ config, felder, fehlende, name, referenz, daten }) {
 	const bs = bausteine(fehlende, felder, config.textbausteine, config.sprache);
 	if (!bs.length) throw new Error('Keine fehlenden Felder: keine Erinnerung nötig');
-	const text = bearbeitbarerText(vorlageErinnerung(config, name), bs);
+	const text = bearbeitbarerText(vorlageErinnerung(config, name), bs, erhaltenText(daten, felder, fehlende, config));
 	return { text, html: zuHtml(text, config, referenz), abschluss: abschlussText(config), bausteine: bs, fallback: false, pruefung: [] };
 }
 
@@ -266,4 +291,4 @@ function bearbeitungPruefen(text, bs) {
 	return { ok: true, text: t, bausteine_entfernt: fehlend };
 }
 
-module.exports = { MAX, VERBOTEN, sichererName, sprachConfig, ansprechpartner, abschlussTeile, bausteine, vorlage, vorlageErinnerung, erinnerungBauen, huellePruefen, bearbeitbarerText, abschlussText, REFERENZ, referenzZeile, zuHtml, entwurfBauen, bearbeitungPruefen, esc };
+module.exports = { MAX, VERBOTEN, sichererName, sprachConfig, ansprechpartner, abschlussTeile, bausteine, erhaltenText, vorlage, vorlageErinnerung, erinnerungBauen, huellePruefen, bearbeitbarerText, abschlussText, REFERENZ, referenzZeile, zuHtml, entwurfBauen, bearbeitungPruefen, esc };

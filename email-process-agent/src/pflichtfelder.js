@@ -225,6 +225,31 @@ function nameVervollstaendigen(wert, absenderName) {
 	return teile.some((t) => t.toLowerCase() === w.toLowerCase()) ? a : null;
 }
 
+// Monatsnamen (de/en, auch abgekürzt) für datumImText; Index = Monat - 1.
+const MONATE = [
+	['januar', 'jan', 'jänner', 'january'], ['februar', 'feb', 'february'], ['märz', 'maerz', 'mär', 'mrz', 'march', 'mar'],
+	['april', 'apr'], ['mai', 'may'], ['juni', 'jun', 'june'], ['juli', 'jul', 'july'], ['august', 'aug'],
+	['september', 'sept', 'sep'], ['oktober', 'okt', 'october', 'oct'], ['november', 'nov'], ['dezember', 'dez', 'december', 'dec'],
+];
+
+/**
+ * Ein Datum muss mit Tag und Monat in der Mail stehen (z. B. "18.12.", "18.12.2026", "2026-12-18", "18. Dezember",
+ * "December 18th"). Nennt der Kunde nur einen Monat oder Zeitraum ("ab Januar", "Anfang März", "KW 12"), hat die KI
+ * den Tag erfunden: dann gilt der Wert als nicht genannt und der Agent fragt nach.
+ */
+function datumImText(isoDatum, quelltext) {
+	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDatum || ''));
+	const text = String(quelltext || '').toLowerCase();
+	if (!m || !text) return true;
+	const [j, mo, t] = [m[1], Number(m[2]), Number(m[3])];
+	if (text.includes(`${j}-${m[2]}-${m[3]}`)) return true;
+	if (new RegExp(`(^|[^\\d])0?${t}\\s*[./-]\\s*0?${mo}(?![\\d])`).test(text)) return true;
+	if (new RegExp(`(^|[^\\d])0?${mo}/0?${t}(?![\\d])`).test(text)) return true;
+	const namen = MONATE[mo - 1].join('|');
+	if (new RegExp(`(^|[^\\d])0?${t}(st|nd|rd|th|ten|ter)?\\.?\\s*(of\\s+)?(${namen})(?![a-zäöü])`).test(text)) return true;
+	return new RegExp(`(^|[^a-zäöü])(${namen})\\.?\\s+0?${t}(st|nd|rd|th)?(?![\\d])`).test(text);
+}
+
 /**
  * Postleitzahlen und Telefonnummern müssen wörtlich in der Mail stehen. Sonst hat die KI sie ergänzt
  * (z. B. eine PLZ aus dem Ortsnamen abgeleitet) und der Wert gilt als ungültig.
@@ -233,6 +258,7 @@ function wertImText(typ, wert, quelltext) {
 	const text = String(quelltext || '');
 	if (!text) return true;
 	if (typ === 'plz') return new RegExp(`(^|[^\\d])${String(wert).replace(/[^\dA-Za-z]/g, '')}([^\\d]|$)`).test(text.replace(/(\d)[\s-]+(?=\d)/g, '$1').replace(/(\d)\s+(?=[A-Za-z]{2}\b)/g, '$1'));
+	if (typ === 'datum') return datumImText(wert, text);
 	if (typ === 'telefon') {
 		const t = text.replace(/(\d)[\s/().\-–]+(?=\d)/g, '$1');
 		const w = String(wert).replace(/^\+/, '');
@@ -308,4 +334,4 @@ function werte(daten) {
 	return Object.fromEntries(Object.entries(daten || {}).filter(([, v]) => v && v.wert !== null && v.wert !== undefined).map(([k, v]) => [k, v.wert]));
 }
 
-module.exports = { GLOBALE_PLATZHALTER, UNSICHER_UNTER, istPlatzhalter, zahlLesen, datumLesen, jahrNichtImText, quelltextAus, nameVervollstaendigen, wertImText, feldPruefen, pruefen, werte };
+module.exports = { GLOBALE_PLATZHALTER, UNSICHER_UNTER, istPlatzhalter, zahlLesen, datumLesen, jahrNichtImText, datumImText, quelltextAus, nameVervollstaendigen, wertImText, feldPruefen, pruefen, werte };
