@@ -324,18 +324,12 @@ function kachelWerte(z) {
 function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url, teams }) {
 	const tb = (text, extra) => ({ type: 'TextBlock', text, wrap: true, ...(extra || {}) });
 	const w = kachelWerte(z);
-	const arten = [
-		...(z.arten && z.arten.length ? z.arten.map((a) => ({ title: a.name, value: String(a.anzahl) })) : [{ title: 'Neue Anfragen', value: String(z.neu) }]),
-		{ title: 'Kundenantworten', value: String(z.antworten) },
-		...(z.aussortiert ? [{ title: 'Aussortiert (z. B. Abwesenheitsnotiz)', value: String(z.aussortiert) }] : []),
-	];
 	const trend = z.vortag ? z.eingegangen - z.vortag.eingegangen : null;
 	const body = [
 		tb('Tagesbericht', { size: 'large', weight: 'bolder', spacing: 'None' }),
 		tb(datumLang(jetzt, zone), { isSubtle: true, spacing: 'None' }),
 		tb(`${z.eingegangen} ${z.eingegangen === 1 ? 'Email' : 'Emails'} heute eingegangen`, { size: 'medium', weight: 'bolder', spacing: 'Medium' }),
 		...(trend === null ? [] : [tb(vergleich(z.eingegangen, z.vortag.eingegangen), { size: 'small', spacing: 'None', ...(trend > 0 ? { color: 'good' } : trend < 0 ? { color: 'attention' } : { isSubtle: true }) })]),
-		{ type: 'FactSet', spacing: 'Small', facts: arten },
 		{ type: 'ColumnSet', spacing: 'Medium', separator: true, columns: KACHELN.map((k) => ({
 			type: 'Column', width: 'stretch', items: [
 				tb(String(w[k.key]), { size: 'extraLarge', weight: 'bolder', color: k.farbe, horizontalAlignment: 'center', spacing: 'None' }),
@@ -343,10 +337,6 @@ function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url, teams }) {
 			],
 		})) },
 	];
-	const fuss = [];
-	if (z.vortag) fuss.push(`Vortag (${datumKurz(z.vortag.start, zone)}): ${z.vortag.eingegangen} eingegangen · ${z.vortag.erledigt} erledigt`);
-	if (z.dauer) fuss.push(`⏱ Ø ${dauerText(z.dauer.minuten)} vom Eingang bis Angaben vollständig (${mehrzahl(z.dauer.anzahl, 'Vorgang', 'Vorgänge')} heute)`);
-	if (fuss.length) body.push({ type: 'Container', separator: true, spacing: 'Medium', items: fuss.map((t, i) => tb(t, { size: 'small', isSubtle: true, spacing: i ? 'Small' : 'None' })) });
 	if (z.offen.klaerung) body.push(tb(`Außerdem ${z.offen.klaerung === 1 ? 'braucht 1 Vorgang' : `brauchen ${z.offen.klaerung} Vorgänge`} eine Entscheidung (Kanal „Bitte ansehen“).`, { size: 'small', isSubtle: true, spacing: 'Medium' }));
 	const karte = { type: 'AdaptiveCard', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', version: '1.4', body };
 	const actions = [];
