@@ -300,3 +300,7 @@ Der Kunde `epa-ki-test` ist deaktiviert. Aktiv ist damit nur noch `epa-m365`.
 - `EPA-14 Betrieb-Dashboard` (OICDVae1LB9bPhwl), Webhook GET `/webhook/epa-betrieb?k=…`. **Seit 23.10. offline (nicht veröffentlicht)**, damit keine Ausführungen verbraucht werden; zum Einschalten in n8n „Publish“. Erster Link am 18.10. 08:30 per Telegram verschickt (gültig bis 16.01.2027).
 - Test: Betreiber-Link → Dashboard; Kunden-Link auf EPA-14 → 404; Betreiber-Link auf EPA-12 → 404.
 - Stand beim ersten Aufruf: ⛔ Handlungsbedarf – Zustelltest epa-m365 heute 07:40 erneut fehlgeschlagen; ein alter Fehler vom 17.10. 11:17 (Freigabe-Chat 404, inzwischen behoben) ohne zugestellten Alarm.
+
+## Tagesbericht (10.12.2026)
+- `EPA-13 Tagesbericht` (6CGAOQFceb6H5SvO) ersetzt die Tagesübersicht am Morgen: Teams-Karte „Tagesbericht“ 10 Min vor Geschäftsende (epa-m365: 16:50), Zeitplan stündlich :50 von 13:50 bis 19:50, Mo–Sa. Veröffentlicht, Stand Commit e88eeca.
+- Erster manueller Lauf: 6 eingegangen (3 neu, 3 Antworten), 0 warten, 2 erledigt, offen: 1 Rückfrage freigeben, 2 Angaben vollständig. Karte in „5 Systemmeldungen“ zugestellt.
