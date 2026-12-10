@@ -337,7 +337,9 @@ function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url, teams }) {
 			],
 		})) },
 	];
-	if (z.offen.klaerung) body.push(tb(`Außerdem ${z.offen.klaerung === 1 ? 'braucht 1 Vorgang' : `brauchen ${z.offen.klaerung} Vorgänge`} eine Entscheidung (Kanal „Bitte ansehen“).`, { size: 'small', isSubtle: true, spacing: 'Medium' }));
+	if (z.offen.klaerung) body.push(tb(`Außerdem ${z.offen.klaerung === 1 ? 'braucht 1 Vorgang' : `brauchen ${z.offen.klaerung} Vorgänge`} eine Entscheidung (Kanal „Bitte ansehen“).`, { size: 'small', isSubtle: true, spacing: 'Medium', separator: true }));
+	// Trennlinie unter den Kacheln (wie darüber); ohne Hinweis ein leerer Block, der nur die Linie trägt.
+	else body.push(tb(' ', { size: 'small', spacing: 'Medium', separator: true }));
 	const karte = { type: 'AdaptiveCard', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', version: '1.4', body };
 	const actions = [];
 	const k = (teams && teams.kanaele) || {};

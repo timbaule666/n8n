@@ -109,7 +109,8 @@ test('Tagesbericht: Zahlen aus dem Audit-Log von heute, Karte mit drei Kacheln',
 	assert.deepEqual(k.body[3].columns.map((c) => [c.items[0].text, c.items[1].text, c.items[0].color]), [
 		['1', 'Rückfrage freigeben', 'attention'], ['1', 'Warte auf Antwort', 'warning'], ['0', 'Angaben vollständig', 'good'], ['1', 'Erledigt', 'accent'],
 	]);
-	assert.equal(k.body.length, 4);
+	assert.equal(k.body.length, 5);
+	assert.equal(k.body[4].separator, true);
 	assert.equal(JSON.stringify(k).includes('FactSet'), false);
 	assert.equal(k.actions, undefined);
 	assert.doesNotMatch(JSON.stringify(k), /Melanie|mb@x\.de|Paletten/);
