@@ -172,23 +172,25 @@ test('Reklamation: Hülle mit Zusage von Ersatz oder Gutschrift wird abgelehnt',
 	}
 });
 
-test('Ab Runde 2: bereits erhaltene Angaben werden bestätigt, gefragt wird nur nach dem Rest', () => {
-	const daten = {
-		Abholdatum: { wert: '2026-12-18', nachgefordert: true, runde: 1 },
-		Gewicht_kg: { wert: 850, nachgefordert: true, runde: 1 },
-		Telefon: { wert: '02215558314', roh: '0221 5558314', nachgefordert: true, runde: 1 },
-		Start_PLZ: { wert: '50667' },
-	};
-	const fehlende = [{ feldname: 'Telefon' }];
-	const r = e.entwurfBauen(GUT, { config: CONFIG, felder: FELDER, fehlende: [{ feldname: 'Ansprechpartner' }], name: '', daten });
-	assert.match(r.text, /bereits erhalten: .*Abholdatum.*: 18\.12\.2026; .*: 850; .*: 0221 5558314\./);
-	assert.doesNotMatch(r.text, /50667/, 'Angaben aus der ersten Mail werden nicht wiederholt');
-	assert.ok(r.text.indexOf('bereits erhalten') > r.text.indexOf('- '), 'nach der Liste der offenen Angaben');
-	assert.ok(r.html.includes('bereits erhalten'));
-	assert.doesNotMatch(e.erhaltenText(daten, FELDER, fehlende, CONFIG), /0221/, 'noch offenes Feld wird nicht als erhalten genannt');
-	assert.equal(e.erhaltenText({ Start_PLZ: { wert: '50667' } }, FELDER, [], CONFIG), '', 'Runde 1: keine Zeile');
-	assert.doesNotMatch(e.entwurfBauen(GUT, { config: CONFIG, felder: FELDER, fehlende, name: '' }).text, /erhalten/);
-	assert.match(e.erhaltenText(daten, FELDER, [], { ...CONFIG, anrede_stil: 'Du' }), /^Danke, diese Angaben haben wir schon erhalten/);
-	assert.equal(e.erhaltenText(daten, FELDER, [], { ...CONFIG, sprache: 'en' }), 'Thank you, we have already received the information you sent us.');
-	assert.match(e.erinnerungBauen({ config: CONFIG, felder: FELDER, fehlende, name: '', daten }).text, /bereits erhalten/);
+test('Ab Runde 2: feste kurze Hülle ohne KI, nur ein Dank, keine Wiederholung erhaltener Angaben', () => {
+	const r = e.entwurfBauen(GUT, { config: CONFIG, felder: FELDER, fehlende: [{ feldname: 'Telefon' }], name: 'Michael Becker', runde: 2 });
+	assert.equal(r.fallback, false);
+	assert.match(r.text, /^Guten Tag Michael Becker,\n\nvielen Dank für Ihre Rückmeldung\. Für die weitere Bearbeitung benötigen wir noch eine Angabe:\n\n- /);
+	assert.match(r.text, /Wir freuen uns auf Ihre Antwort\.$/);
+	assert.equal((r.text.match(/dank/gi) || []).length, 1, 'nur ein Dank');
+	assert.doesNotMatch(r.text, /erhalten|Anfrage/);
+	assert.match(e.entwurfBauen(null, { config: CONFIG, felder: FELDER, fehlende: FEHLENDE, name: '', runde: 3 }).text, /folgende Angaben:/);
+	assert.match(e.vorlageFolgerunde({ anrede_stil: 'Du', sprache: 'de' }, '', 2).einleitung, /^danke für deine Rückmeldung/);
+	assert.match(e.vorlageFolgerunde({ sprache: 'en' }, 'John Doe', 1).anrede, /^Dear John Doe,/);
+	assert.deepEqual(e.huellePruefen(e.vorlageFolgerunde(CONFIG, 'Eva Beispiel', 2), CONFIG), []);
+});
+
+test('Runde 1: dankt die Einleitung, bedankt sich der Schluss nicht noch einmal', () => {
+	const doppelt = { anrede: 'Guten Tag,', einleitung: 'vielen Dank für Ihre Anfrage. Wir benötigen noch folgende Angaben:', schluss: 'Vielen Dank für Ihre Rückmeldung.' };
+	const r = e.entwurfBauen(doppelt, { config: CONFIG, felder: FELDER, fehlende: FEHLENDE, name: '' });
+	assert.equal((r.text.match(/dank/gi) || []).length, 1);
+	assert.match(r.text, /Wir freuen uns auf Ihre Antwort\.$/);
+	assert.equal(e.entwurfBauen(GUT, { config: CONFIG, felder: FELDER, fehlende: FEHLENDE, name: '' }).text.endsWith('Wir freuen uns auf Ihre Rückmeldung.'), true, 'ohne Doppel bleibt der KI-Schluss');
+	assert.equal(e.ohneDoppeltenDank({ einleitung: 'Thank you.', schluss: 'Thanks again.' }, { sprache: 'en' }).schluss, 'We look forward to hearing from you.');
+	assert.match(e.entwurfBauen(null, { config: CONFIG, felder: FELDER, fehlende: FEHLENDE, name: '' }).text, /Wir freuen uns auf Ihre Antwort\.$/, 'Fallback-Vorlage ebenfalls nur ein Dank');
 });

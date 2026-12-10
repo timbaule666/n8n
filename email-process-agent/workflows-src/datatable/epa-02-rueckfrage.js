@@ -80,7 +80,7 @@ try { bs = entwurf.bausteine(fehlende, felder, cfg.textbausteine, cfg.sprache); 
 const runde = art === 'erneut' ? Number(alt.runde || v.rundenzaehler || 0) : Number(v.rundenzaehler || 0) + (art === 'erinnerung' ? 0 : 1);
 const max = Number(config.max_runden);
 return [{ json: {
-	weg: art === 'erinnerung' ? 'vorlage' : art === 'erneut' ? 'erneut' : runde > max ? 'eskalieren' : 'entwurf',
+	weg: art === 'erinnerung' ? 'vorlage' : art === 'erneut' ? 'erneut' : runde > max ? 'eskalieren' : runde >= 2 ? 'vorlage' : 'entwurf', // ab Runde 2 feste Hülle ohne KI (src/entwurf.js vorlageFolgerunde)
 	art,
 	freigabe_art: art === 'erneut' ? (alt.art || 'rueckfrage') : art,
 	vorige: alt ? { freigabe_id: alt.freigabe_id, entwurf_text: alt.entwurf_text, abschluss: alt.abschluss, grund: alt.grund, fehlende_felder: alt.fehlende_felder } : null,
@@ -155,7 +155,8 @@ const v = $('Vorgang lesen').first().json.vorgang;
 const r = $('Rückfrage vorbereiten').first().json;
 const erinnerung = r.art === 'erinnerung';
 const erneut = r.art === 'erneut';
-const l = erinnerung || erneut ? {} : $input.first().json || {};
+const folgerunde = !erinnerung && !erneut && Number(r.runde) >= 2;
+const l = erinnerung || erneut || folgerunde ? {} : $input.first().json || {};
 const huelle = l.ok === true ? l.ergebnis : null;
 const felder = config.vorgangstypen[v.vorgangstyp];
 const cfg = entwurf.sprachConfig(config, v.sprache);
@@ -166,8 +167,8 @@ const erneutBauen = () => {
 	return { text: r.vorige.entwurf_text, html: entwurf.zuHtml(r.vorige.entwurf_text, teile, referenz), abschluss: r.vorige.abschluss || entwurf.abschlussText(cfg), fallback: false, pruefung: [] };
 };
 const e = erneut ? erneutBauen() : erinnerung
-	? entwurf.erinnerungBauen({ config: cfg, felder, fehlende: r.fehlende, name: r.name, referenz, daten: v.extrahierte_daten })
-	: entwurf.entwurfBauen(huelle, { config: cfg, felder, fehlende: r.fehlende, name: r.name, referenz, daten: v.extrahierte_daten });
+	? entwurf.erinnerungBauen({ config: cfg, felder, fehlende: r.fehlende, name: r.name, referenz })
+	: entwurf.entwurfBauen(huelle, { config: cfg, felder, fehlende: r.fehlende, name: r.name, referenz, runde: r.runde });
 // Kanal "Rückfragen" eingerichtet: ein Link für alle Freigeber (Name wird auf der Seite gewählt).
 const tokens = freigabe.linkEmpfaenger(config).map((f) => ({ freigeber: f, ...freigabe.tokenErzeugen(crypto) }));
 return [{ json: {
@@ -175,7 +176,7 @@ return [{ json: {
 	freigabe_id: freigabe.freigabeIdErzeugen(crypto),
 	tokens,
 	ablauf: new Date(Date.now() + config.freigabe_ablauf_stunden * 3600000).toISOString(),
-	llm_status: erneut ? 'erneut' : erinnerung ? 'vorlage' : l.ok === true ? 'ok' : (l.code || (l.error ? 'technischer Fehler' : 'keine Antwort')),
+	llm_status: erneut ? 'erneut' : erinnerung || folgerunde ? 'vorlage' : l.ok === true ? 'ok' : (l.code || (l.error ? 'technischer Fehler' : 'keine Antwort')),
 } }];
 `);
 
