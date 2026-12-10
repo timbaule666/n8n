@@ -303,4 +303,4 @@ Der Kunde `epa-ki-test` ist deaktiviert. Aktiv ist damit nur noch `epa-m365`.
 
 ## Tagesbericht (10.12.2026)
 - `EPA-13 Tagesbericht` (6CGAOQFceb6H5SvO) ersetzt die Tagesübersicht am Morgen: Teams-Karte „Tagesbericht“ 10 Min vor Geschäftsende (epa-m365: 16:50), Zeitplan stündlich :50 von 13:50 bis 19:50, Mo–Sa. Veröffentlicht, Stand Commit e88eeca.
-- Erster manueller Lauf: 6 eingegangen (3 neu, 3 Antworten), 0 warten, 2 erledigt, offen: 1 Rückfrage freigeben, 2 Angaben vollständig. Karte in „5 Systemmeldungen“ zugestellt.
+- Erster manueller Lauf: 6 eingegangen (3 neu, 3 Antworten), 0 warten, 2 erledigt, offen: 1 Rückfrage freigeben, 2 Angaben vollständig. Meldung in „5 Systemmeldungen“ zugestellt (gesendet: true; ob als Karte oder als Text-Rückfall, ist in Teams zu prüfen).
