@@ -218,7 +218,7 @@ function zusammenfassung({ gruppen, link: url, ablauf, zone }) {
  * Vortag = vorheriger Geschäftstag [vortag_start, vortag_ende). Dauer = Ø Zeit vom Anlegen des Vorgangs bis
  * "Bereit zur Bearbeitung" für die Vorgänge, die heute vollständig wurden (Anlage muss im gelesenen Audit liegen).
  */
-function tagesberichtZahlen({ kunde_id, audit, gruppen, tag_start, vortag_start, vortag_ende }) {
+function tagesberichtZahlen({ kunde_id, audit, gruppen, tag_start, vortag_start, vortag_ende, neue_vorgaenge, vorgangsarten, aktive_typen }) {
 	const eigene = (audit || []).filter((a) => a && a.kunde_id === kunde_id);
 	const zeitraum = (von, bis) => eigene.filter((a) => ms(a.createdAt) >= ms(von) && (bis ? ms(a.createdAt) < ms(bis) : true));
 	const zaehle = (rows) => {
@@ -237,8 +237,26 @@ function tagesberichtZahlen({ kunde_id, audit, gruppen, tag_start, vortag_start,
 	for (const a of heute) if (a.typ === 'STATUS' && a.neu === 'Bereit zur Bearbeitung' && a.vorgangs_id && !(a.vorgangs_id in bereit)) bereit[a.vorgangs_id] = ms(a.createdAt);
 	const dauern = Object.entries(bereit).filter(([v, t]) => Number.isFinite(angelegt[v]) && t >= angelegt[v]).map(([v, t]) => (t - angelegt[v]) / 60000);
 	const z = zaehlen(gruppen);
+	// Neue Vorgänge von heute nach Vorgangsart (Name aus der Config), in der Reihenfolge der Config.
+	const namen = vorgangsarten || {};
+	const typen = [...(aktive_typen || Object.keys(namen))];
+	const zahl = {};
+	let keine = 0;
+	let unklar = 0;
+	for (const v of neue_vorgaenge || []) {
+		if (!v || v.kunde_id !== kunde_id || !(ms(v.createdAt) >= ms(tag_start))) continue;
+		if (v.vorgangstyp) {
+			zahl[v.vorgangstyp] = (zahl[v.vorgangstyp] || 0) + 1;
+			if (!typen.includes(v.vorgangstyp)) typen.push(v.vorgangstyp);
+		} else if (v.status === 'Ignoriert') keine++;
+		else unklar++;
+	}
+	const arten = typen.map((t) => ({ name: (namen[t] && namen[t].name) || String(t).replace(/_/g, ' '), anzahl: zahl[t] || 0 }));
+	if (keine) arten.push({ name: 'Keine Anfrage', anzahl: keine });
+	if (unklar) arten.push({ name: 'Art noch unklar', anzahl: unklar });
 	return {
 		...h,
+		arten,
 		warten: z.kunde || 0,
 		offen: { freigabe: z.freigabe || 0, bereit: z.bereit || 0, klaerung: z.klaerung || 0 },
 		vortag,
@@ -307,7 +325,7 @@ function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url, teams }) {
 	const tb = (text, extra) => ({ type: 'TextBlock', text, wrap: true, ...(extra || {}) });
 	const w = kachelWerte(z);
 	const arten = [
-		{ title: 'Neue Anfragen', value: String(z.neu) },
+		...(z.arten && z.arten.length ? z.arten.map((a) => ({ title: a.name, value: String(a.anzahl) })) : [{ title: 'Neue Anfragen', value: String(z.neu) }]),
 		{ title: 'Kundenantworten', value: String(z.antworten) },
 		...(z.aussortiert ? [{ title: 'Aussortiert (z. B. Abwesenheitsnotiz)', value: String(z.aussortiert) }] : []),
 	];

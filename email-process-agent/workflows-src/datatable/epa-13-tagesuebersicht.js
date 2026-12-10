@@ -13,7 +13,7 @@ module.exports = function () {
 
 	wf.notiz('Notiz Zweck', [-120, -560], [
 		'## EPA-13 Tagesbericht',
-		'**Zweck:** Je aktivem Kunden 10 Minuten vor Ende seiner Geschäftszeit eine Teams-Karte "Tagesbericht" (Kanal Systemmeldungen): Emails heute eingegangen (neue Anfragen, Kundenantworten, aussortierte Mails; ohne eigene Mails und Duplikate), darunter vier Kacheln wie die Outlook-Markierungen: Rot Rückfrage freigeben, Gelb Warte auf Antwort, Grün Angaben vollständig (jeweils aktueller Stand), Blau Erledigt (heute auf "Abgeschlossen" gesetzt). Darunter: Vergleich mit dem vorherigen Geschäftstag (eingegangen, erledigt), Ø Zeit vom Eingang bis Angaben vollständig (heute vollständig gewordene Vorgänge), Hinweis auf "Bitte ansehen" und Knöpfe in die Kanäle "2 Rückfragen" und "1 Vollständige Anfragen".',
+		'**Zweck:** Je aktivem Kunden 10 Minuten vor Ende seiner Geschäftszeit eine Teams-Karte "Tagesbericht" (Kanal Systemmeldungen): Emails heute eingegangen, aufgeteilt nach Vorgangsart (Namen aus config.vorgangsarten), Kundenantworten und aussortierten Mails (ohne eigene Mails und Duplikate), darunter vier Kacheln wie die Outlook-Markierungen: Rot Rückfrage freigeben, Gelb Warte auf Antwort, Grün Angaben vollständig (jeweils aktueller Stand), Blau Erledigt (heute auf "Abgeschlossen" gesetzt). Darunter: Vergleich mit dem vorherigen Geschäftstag (eingegangen, erledigt), Ø Zeit vom Eingang bis Angaben vollständig (heute vollständig gewordene Vorgänge), Hinweis auf "Bitte ansehen" und Knöpfe in die Kanäle "2 Rückfragen" und "1 Vollständige Anfragen".',
 		'**Quelle:** epa_audit_log der letzten 14 Tage (Zeitzone des Kunden) und die offenen Vorgänge. Keine Mailinhalte, keine Absender auf der Karte.',
 		'**Zeitplan:** Mo–Sa stündlich um :50 von 13:50 bis 19:50 (Europe/Berlin). Gesendet wird pro Kunde nur im Lauf, der zu "geschaeftszeiten.bis − 10 Min" passt (src/fristen.js tagesberichtFaellig), und nur an seinen Geschäftstagen (Feiertage beachtet). Bei 17:00 also um 16:50. Geschäftsende außerhalb 14:00–20:00 bekommt keinen automatischen Bericht. Manuell gestartet: sofort an alle aktiven Kunden.',
 		`**Link:** nur bei eingeschalteter Übersichtsseite (src/uebersicht.js SEITE_AKTIV, zurzeit aus): dann je Lauf und Kunde ein neuer Schlüssel, gespeichert nur als SHA-256-Hash in epa_uebersicht_zugaenge, gültig ${LINK_TAGE} Tage.`,
@@ -44,7 +44,7 @@ for (const a of zeilen('Configs lesen')) {
 // Audit-Log ab 14 Tagen vor dem frühesten Tagesbeginn lesen: Vortag und Anlage der heute vollständigen Vorgänge (Ø Dauer).
 const frueh = kunden.map((k) => k.tag_start).sort()[0];
 const ab = frueh ? new Date(new Date(frueh).getTime() - 14 * 86400000).toISOString() : null;
-return [{ json: { kunden, ab, keiner: kunden.length === 0 } }];
+return [{ json: { kunden, ab, heute_ab: frueh || null, keiner: kunden.length === 0 } }];
 `);
 	const jemand = wf.node('Bericht fällig?', 'n8n-nodes-base.if', [1100, 0], {
 		conditions: bedingungen([bedingung('={{ $json.keiner }}', { type: 'boolean', operation: 'true', singleValue: true })]),
@@ -59,6 +59,10 @@ return [{ json: { kunden, ab, keiner: kunden.length === 0 } }];
 		match: 'anyCondition',
 		alle: true,
 	}, einmal);
+	const neue = wf.tabelle('Neue Vorgänge von heute lesen', [1650, 220], 'get', 'epa_vorgaenge', {
+		bedingungen: [['createdAt', 'gte', "={{ $('Fällige Kunden').first().json.heute_ab }}"]],
+		alle: true,
+	}, einmal);
 	const freigaben = wf.tabelle('Offene Freigaben lesen', [1760, 100], 'get', 'epa_freigaben', { bedingungen: [['status', 'eq', 'offen']], alle: true }, einmal);
 	const bauen = wf.code('Tagesberichte bauen', [1980, 100], ['configValidator', 'freigabe', 'uebersicht'], `
 const crypto = require('crypto');
@@ -68,6 +72,7 @@ const pflicht = zeilen('Pflichtfelder lesen');
 const audit = zeilen('Audit der letzten Tage lesen');
 const vorgaenge = zeilen('Offene Vorgänge lesen');
 const freigaben = zeilen('Offene Freigaben lesen');
+const neue = zeilen('Neue Vorgänge von heute lesen');
 const faellig = {};
 for (const k of $('Fällige Kunden').first().json.kunden) faellig[k.kunde_id] = k;
 const aus = [];
@@ -84,7 +89,7 @@ for (const a of zeilen('Configs lesen')) {
 		felder: pflicht.filter((p) => p.kunde_id === c.kunde_id),
 		jetzt: l.jetzt,
 	});
-	const zahlen = uebersicht.tagesberichtZahlen({ kunde_id: c.kunde_id, audit, gruppen, tag_start: k.tag_start, vortag_start: k.vortag_start, vortag_ende: k.vortag_ende });
+	const zahlen = uebersicht.tagesberichtZahlen({ kunde_id: c.kunde_id, audit, gruppen, tag_start: k.tag_start, vortag_start: k.vortag_start, vortag_ende: k.vortag_ende, neue_vorgaenge: neue, vorgangsarten: c.vorgangsarten, aktive_typen: c.aktive_vorgangstypen });
 	// Übersichtsseite aus (uebersicht.SEITE_AKTIV): kein Link, kein Zugang.
 	const t = uebersicht.SEITE_AKTIV ? uebersicht.tokenErzeugen(crypto) : null;
 	const zugang = t ? uebersicht.zugangZeile({ kunde_id: c.kunde_id, hash: t.hash, jetzt: l.jetzt }) : null;
@@ -146,7 +151,7 @@ return [{ json: { ergebnis: 'lauf_beendet', kunden: gebaut.map((j) => ({ kunde_i
 	wf.kette(manuell, vorbereiten);
 	wf.kette(vorbereiten, configs, felder, faellig, jemand);
 	wf.verbinde(jemand, audit, 1);
-	wf.kette(audit, vorgaenge, freigaben, bauen, vorhanden);
+	wf.kette(audit, vorgaenge, neue, freigaben, bauen, vorhanden);
 	wf.verbinde(vorhanden, aufraeumen, 0);
 	wf.verbinde(vorhanden, zugangDaten, 1);
 	wf.kette(zugangDaten, zugangFrage);

@@ -101,7 +101,7 @@ test('Tagesbericht: Zahlen aus dem Audit-Log von heute, Karte mit drei Kacheln',
 	];
 	const g = u.gruppieren({ kunde_id: 'k1', vorgaenge: [vg({ status: 'Warten auf Kunde' }), vg({ status: 'Freigabe ausstehend' })], jetzt: JETZT });
 	const z = u.tagesberichtZahlen({ kunde_id: 'k1', audit, gruppen: g, tag_start: TAG });
-	assert.deepEqual(z, { eingegangen: 4, neu: 2, antworten: 1, aussortiert: 1, warten: 1, erledigt: 1, offen: { freigabe: 1, bereit: 0, klaerung: 0 }, vortag: null, dauer: null });
+	assert.deepEqual(z, { eingegangen: 4, neu: 2, antworten: 1, aussortiert: 1, warten: 1, erledigt: 1, offen: { freigabe: 1, bereit: 0, klaerung: 0 }, arten: [], vortag: null, dauer: null });
 	const k = u.tagesberichtKarte({ zahlen: z, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin' });
 	assert.equal(k.body[0].text, 'Tagesbericht');
 	assert.equal(k.body[1].text, 'Donnerstag, 10. Dezember 2026');
@@ -158,4 +158,22 @@ test('Tagesbericht: Vortag, Ø Dauer bis vollständig, Knöpfe in die Kanäle', 
 	// Kanalnamen wie src/kanaele.js
 	const namen = require('../src/kanaele').KANAELE.map((x) => [x.art, x.name]);
 	for (const kn of u.KNOPF_KANAELE) assert.ok(namen.some(([art, name]) => art === kn.art && name === kn.name));
+});
+
+test('Tagesbericht: neue Vorgänge nach Vorgangsart (Namen aus der Config)', () => {
+	const vorgangsarten = { transport: { name: 'Transport-/Angebotsanfrage' }, bestellung: { name: 'Bestellung' }, termin: { name: 'Termin' }, reklamation: { name: 'Reklamation' } };
+	const v = (x) => ({ kunde_id: 'k1', createdAt: '2026-12-10T09:00:00.000Z', ...x });
+	const neue = [
+		v({ vorgangstyp: 'transport' }), v({ vorgangstyp: 'transport' }), v({ vorgangstyp: 'termin' }),
+		v({ vorgangstyp: null, status: 'Ignoriert' }), v({ vorgangstyp: null, status: 'Klassifizierung unklar' }),
+		v({ vorgangstyp: 'bestellung', kunde_id: 'k2' }), v({ vorgangstyp: 'bestellung', createdAt: '2026-12-09T22:00:00.000Z' }),
+	];
+	const z = u.tagesberichtZahlen({ kunde_id: 'k1', audit: [], gruppen: [], tag_start: '2026-12-09T23:00:00.000Z', neue_vorgaenge: neue, vorgangsarten, aktive_typen: ['transport', 'bestellung', 'termin', 'reklamation'] });
+	assert.deepEqual(z.arten, [
+		{ name: 'Transport-/Angebotsanfrage', anzahl: 2 }, { name: 'Bestellung', anzahl: 0 }, { name: 'Termin', anzahl: 1 }, { name: 'Reklamation', anzahl: 0 },
+		{ name: 'Keine Anfrage', anzahl: 1 }, { name: 'Art noch unklar', anzahl: 1 },
+	]);
+	const k = u.tagesberichtKarte({ zahlen: { ...z, antworten: 3 }, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin' });
+	const facts = k.body.find((b) => b.type === 'FactSet').facts;
+	assert.deepEqual(facts.map((f) => `${f.title}=${f.value}`), ['Transport-/Angebotsanfrage=2', 'Bestellung=0', 'Termin=1', 'Reklamation=0', 'Keine Anfrage=1', 'Art noch unklar=1', 'Kundenantworten=3']);
 });
