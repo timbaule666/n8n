@@ -12,7 +12,7 @@ Stand 2026-10-14 (M6). Für die Person, die das System betreut: Was läuft wann,
 | EPA-06 Watchdog | 07:30 und 13:30 | Prüft, ob alles läuft; einmal täglich „Alles in Ordnung“ |
 | EPA-08 Löschjob | 02:15 | Löscht Daten nach Ablauf der Aufbewahrung; „Bereit zur Bearbeitung“ nach 30 Tagen ohne Änderung |
 | EPA-05 | bei jedem Fehler | Fehlerlog, Alarm im Betriebskanal, Vorgang sichern |
-| EPA-13 Tagesbericht | stündlich :50 (13:50–19:50, Mo–Sa); je Kunde nur 10 Min vor Ende der Geschäftszeit an Geschäftstagen | Teams-Karte „Tagesbericht“ je Kunde (Kanal Systemmeldungen): Emails heute eingegangen, Warten auf Antwort, heute erledigt, dazu noch offen (Rückfrage freigeben, Angaben vollständig, Bitte ansehen) |
+| EPA-13 Tagesbericht | stündlich :50 (13:50–19:50, Mo–Sa); je Kunde nur 10 Min vor Ende der Geschäftszeit an Geschäftstagen | Teams-Karte „Tagesbericht“ je Kunde (Kanal Systemmeldungen): Emails heute eingegangen und vier Kacheln wie die Outlook-Markierungen (Rot Rückfrage freigeben, Gelb Warte auf Antwort, Grün Angaben vollständig, Blau heute erledigt) |
 | EPA-12 Übersicht-Seite | bei Klick auf den Übersicht-Link | Webseite mit den offenen Vorgängen genau eines Kunden (nur lesen) |
 | EPA-14 Betrieb-Dashboard | bei Klick auf den Dashboard-Link | Seite nur für den Betreiber: Ampel, alle Kunden, Läufe, Verlauf, Fehler |
 

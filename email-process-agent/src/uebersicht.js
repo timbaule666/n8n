@@ -246,15 +246,22 @@ function mehrzahl(n, eins, viele) {
 	return `${n} ${n === 1 ? eins : viele}`;
 }
 
-/** Adaptive Card 1.4 "Tagesbericht". */
+// Die vier Kacheln in der Reihenfolge und Farbe der Outlook-Markierungen (Rot, Gelb, Grün, Blau).
+const KACHELN = Object.freeze([
+	{ key: 'freigabe', titel: 'Rückfrage freigeben', farbe: 'attention', text: 'Rot' },
+	{ key: 'warten', titel: 'Warte auf Antwort', farbe: 'warning', text: 'Gelb' },
+	{ key: 'bereit', titel: 'Angaben vollständig', farbe: 'good', text: 'Grün' },
+	{ key: 'erledigt', titel: 'Erledigt', farbe: 'accent', text: 'Blau' },
+]);
+
+function kachelWerte(z) {
+	return { freigabe: z.offen.freigabe, warten: z.warten, bereit: z.offen.bereit, erledigt: z.erledigt };
+}
+
+/** Adaptive Card 1.4 "Tagesbericht": eingegangene Emails, darunter vier Kacheln wie die Outlook-Markierungen. */
 function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url }) {
 	const tb = (text, extra) => ({ type: 'TextBlock', text, wrap: true, ...(extra || {}) });
-	const kachel = (zahl, titel, farbe) => ({
-		type: 'Column', width: 'stretch', items: [
-			tb(String(zahl), { size: 'extraLarge', weight: 'bolder', color: farbe, horizontalAlignment: 'center', spacing: 'None' }),
-			tb(titel, { size: 'small', isSubtle: true, horizontalAlignment: 'center', spacing: 'None' }),
-		],
-	});
+	const w = kachelWerte(z);
 	const teile = [];
 	if (z.neu) teile.push(mehrzahl(z.neu, 'neue Anfrage', 'neue Anfragen'));
 	if (z.antworten) teile.push(mehrzahl(z.antworten, 'Kundenantwort', 'Kundenantworten'));
@@ -262,24 +269,15 @@ function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url }) {
 	const body = [
 		tb('Tagesbericht', { size: 'large', weight: 'bolder', spacing: 'None' }),
 		tb(datumLang(jetzt, zone), { isSubtle: true, spacing: 'None' }),
-		{ type: 'ColumnSet', spacing: 'Large', separator: true, columns: [
-			kachel(z.eingegangen, 'Emails eingegangen', 'accent'),
-			kachel(z.warten, 'Warten auf Antwort', 'warning'),
-			kachel(z.erledigt, 'Erledigt', 'good'),
-		] },
+		tb(`**${z.eingegangen}** ${z.eingegangen === 1 ? 'Email' : 'Emails'} heute eingegangen${teile.length ? ` (${teile.join(' · ')})` : ''}`, { spacing: 'Medium' }),
+		{ type: 'ColumnSet', spacing: 'Medium', separator: true, columns: KACHELN.map((k) => ({
+			type: 'Column', width: 'stretch', items: [
+				tb(String(w[k.key]), { size: 'extraLarge', weight: 'bolder', color: k.farbe, horizontalAlignment: 'center', spacing: 'None' }),
+				tb(k.titel, { size: 'small', isSubtle: true, horizontalAlignment: 'center', spacing: 'None' }),
+			],
+		})) },
 	];
-	if (teile.length) body.push(tb(`Eingegangen: ${teile.join(' · ')}`, { size: 'small', isSubtle: true, spacing: 'Medium' }));
-	const offen = [
-		z.offen.freigabe ? `Rückfrage freigeben: **${z.offen.freigabe}**` : null,
-		z.offen.bereit ? `Angaben vollständig: **${z.offen.bereit}**` : null,
-		z.offen.klaerung ? `Bitte ansehen: **${z.offen.klaerung}**` : null,
-	].filter(Boolean);
-	if (offen.length) {
-		body.push({ type: 'Container', style: 'emphasis', spacing: 'Medium', items: [
-			tb('NOCH BEI EUCH OFFEN', { size: 'small', weight: 'bolder', isSubtle: true, spacing: 'None' }),
-			tb(offen.join('  ·  '), { spacing: 'Small' }),
-		] });
-	}
+	if (z.offen.klaerung) body.push(tb(`Außerdem ${z.offen.klaerung === 1 ? 'braucht 1 Vorgang' : `brauchen ${z.offen.klaerung} Vorgänge`} eine Entscheidung (Kanal „Bitte ansehen“).`, { size: 'small', isSubtle: true, spacing: 'Medium' }));
 	const karte = { type: 'AdaptiveCard', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', version: '1.4', body };
 	if (url && /^https:\/\//.test(url)) karte.actions = [{ type: 'Action.OpenUrl', title: 'Alle Vorgänge ansehen', url }];
 	return karte;
@@ -288,11 +286,11 @@ function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url }) {
 /** Teams-Meldung: Text (Rückfall, falls Teams die Karte ablehnt) plus Karte im Marker <!--EPA_KARTE:base64-->. */
 function tagesbericht({ zahlen: z, jetzt, zone, link: url }) {
 	const karte = tagesberichtKarte({ zahlen: z, jetzt, zone, link: url });
+	const w = kachelWerte(z);
 	const text = [
 		`<b>📊 Tagesbericht ${esc(datumLang(jetzt, zone))}</b>`,
-		`Emails eingegangen: <b>${z.eingegangen}</b>`,
-		`Warten auf Antwort: <b>${z.warten}</b>`,
-		`Erledigt: <b>${z.erledigt}</b>`,
+		`Emails heute eingegangen: <b>${z.eingegangen}</b>`,
+		...KACHELN.map((k) => `${k.text} – ${esc(k.titel)}: <b>${w[k.key]}</b>`),
 	].join('<br>');
 	return `${text}<!--EPA_KARTE:${Buffer.from(JSON.stringify(karte), 'utf8').toString('base64')}-->`;
 }

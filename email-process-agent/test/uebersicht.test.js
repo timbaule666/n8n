@@ -105,8 +105,11 @@ test('Tagesbericht: Zahlen aus dem Audit-Log von heute, Karte mit drei Kacheln',
 	const k = u.tagesberichtKarte({ zahlen: z, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin' });
 	assert.equal(k.body[0].text, 'Tagesbericht');
 	assert.equal(k.body[1].text, 'Donnerstag, 10. Dezember 2026');
-	assert.deepEqual(k.body[2].columns.map((c) => [c.items[0].text, c.items[1].text]), [['4', 'Emails eingegangen'], ['1', 'Warten auf Antwort'], ['1', 'Erledigt']]);
-	assert.match(JSON.stringify(k), /Rückfrage freigeben: \*\*1\*\*/);
+	assert.equal(k.body[2].text, '**4** Emails heute eingegangen (2 neue Anfragen · 1 Kundenantwort · 1 aussortiert (z. B. Abwesenheitsnotiz))');
+	assert.deepEqual(k.body[3].columns.map((c) => [c.items[0].text, c.items[1].text, c.items[0].color]), [
+		['1', 'Rückfrage freigeben', 'attention'], ['1', 'Warte auf Antwort', 'warning'], ['0', 'Angaben vollständig', 'good'], ['1', 'Erledigt', 'accent'],
+	]);
+	assert.equal(k.body.length, 4);
 	assert.equal(k.actions, undefined);
 	assert.doesNotMatch(JSON.stringify(k), /Melanie|mb@x\.de|Paletten/);
 	const html = u.tagesbericht({ zahlen: z, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin' });
