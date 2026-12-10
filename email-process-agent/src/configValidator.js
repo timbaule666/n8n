@@ -399,7 +399,9 @@ function pruefeKategorien(roh, fehler) {
 		const name = e && typeof e.name === 'string' ? e.name.trim() : '';
 		if (!name || name.length > 60 || /[,;]/.test(name)) { fehler.push(`${p}.name: 1–60 Zeichen, ohne Komma/Semikolon`); continue; }
 		if (e.farbe !== undefined && e.farbe !== null && !/^preset([0-9]|1[0-9]|2[0-4])$/.test(String(e.farbe))) { fehler.push(`${p}.farbe: preset0 bis preset24`); continue; }
-		out[status] = { name, farbe: e.farbe ? String(e.farbe) : null };
+		// frueher: alte Namen nach einer Umbenennung, damit sie von den Mails entfernt werden (src/kategorien.js)
+		const frueher = Array.isArray(e.frueher) ? [...new Set(e.frueher.filter((x) => typeof x === 'string' && x.trim() && x.trim() !== name).map((x) => x.trim()))].slice(0, 10) : [];
+		out[status] = frueher.length ? { name, farbe: e.farbe ? String(e.farbe) : null, frueher } : { name, farbe: e.farbe ? String(e.farbe) : null };
 	}
 	return out;
 }

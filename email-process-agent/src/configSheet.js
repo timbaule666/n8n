@@ -413,7 +413,14 @@ function allgemeinUmsetzen(werte, alt, fehler) {
 		const kat = {};
 		// Die Farbe bleibt, solange der Name gleich bleibt (Outlook kennt je Name nur eine Farbe).
 		const setze = (liste, name, farbe) => {
-			for (const st of liste) kat[st] = { name, farbe: altKat[st] && altKat[st].name === name && altKat[st].farbe ? altKat[st].farbe : farbe };
+			for (const st of liste) {
+				const a = altKat[st] || {};
+				const eintrag = { name, farbe: a.name === name && a.farbe ? a.farbe : farbe };
+				// Umbenannt: alten Namen merken, damit er beim nächsten Statuswechsel von den Mails entfernt wird
+				const frueher = [...new Set([...(Array.isArray(a.frueher) ? a.frueher : []), ...(a.name && a.name !== name ? [a.name] : [])])].filter((x) => x !== name).slice(-10);
+				if (frueher.length) eintrag.frueher = frueher;
+				kat[st] = eintrag;
+			}
 		};
 		const bereit = zelle(werte.markierung_bereit);
 		const rueck = zelle(werte.markierung_rueckfrage);
@@ -432,6 +439,13 @@ function allgemeinUmsetzen(werte, alt, fehler) {
 		} else {
 			// Älteres Sheet ohne Zeile "erledigt": bisherige Markierung bleibt
 			for (const st of STATUS_ERLEDIGT) if (altKat[st]) kat[st] = altKat[st];
+		}
+		// Frühere Namen nur, wenn sie keinem Status mehr zugeordnet sind
+		const aktiv = new Set(Object.values(kat).map((e) => e.name));
+		for (const e of Object.values(kat)) {
+			if (!e.frueher) continue;
+			e.frueher = e.frueher.filter((x) => !aktiv.has(x));
+			if (!e.frueher.length) delete e.frueher;
 		}
 		neu.outlook_kategorien = Object.keys(kat).length ? JSON.stringify(kat) : '';
 	}

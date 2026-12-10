@@ -280,3 +280,32 @@ test('Outlook-Markierung "erledigt": blau bei Abgeschlossen, ältere Sheets beha
 	assert.deepEqual(k.plan({ ...kat, Abgeschlossen: { name: 'AI Erledigt', farbe: 'preset7' } }, 'Abgeschlossen').aktion, 'setzen');
 	assert.deepEqual(k.neueKategorien(['AI Geprüft', 'Privat'], k.plan({ ...kat, Abgeschlossen: { name: 'AI Erledigt', farbe: 'preset7' } }, 'Abgeschlossen')), ['Privat', 'AI Erledigt']);
 });
+
+test('Outlook-Markierungen umbenennen: alter Name wird gemerkt und von den Mails entfernt', () => {
+	const cs = require('../src/configSheet');
+	const cv = require('../src/configValidator');
+	const k = require('../src/kategorien');
+	const bsp = require('../config/datatables/beispiel-transport.json');
+	const kat = { 'Freigabe ausstehend': { name: 'AI Rückfragen', farbe: 'preset0' }, 'Warten auf Kunde': { name: 'AI Wartet', farbe: 'preset3' }, 'Bereit zur Bearbeitung': { name: 'AI Geprüft', farbe: 'preset4' }, Abgeschlossen: { name: 'AI Erledigt', farbe: 'preset7' } };
+	const ALT = { ...bsp.epa_config_allgemein[0], postfach: 'anfragen@beispiel.de', freigeber: '["dispo@beispiel.de"]', benachrichtigung: '{"kanal": "teams", "team_id": "t", "channel_id": "c"}', outlook_kategorien: JSON.stringify(kat) };
+	const PF = bsp.epa_config_pflichtfelder.map((f, i) => ({ ...f, id: i + 1 }));
+	const i = Object.fromEntries(cs.sheetInhaltBereiche(ALT, PF).map((r) => [r.titel, JSON.parse(JSON.stringify(r.zeilen))]));
+	const setze = (label, wert) => { i.Einstellungen.find((z) => z[0] === label)[1] = wert; };
+	setze('Outlook-Markierung "Rückfrage"', 'Infos Fehlen');
+	setze('Outlook-Markierung "wartet"', 'Warte auf Antwort');
+	setze('Outlook-Markierung "bereit"', 'Infos Vollständig');
+	setze('Outlook-Markierung "erledigt"', 'Erledigt');
+	const r = cs.abgleichen({ allgemein: ALT, pflichtfelder: PF, reiterAllgemein: i.Einstellungen, reiterBereiche: i.Bereiche, validieren: (a, p) => cv.validiereConfig({ ...a, aktiv: true }, p) });
+	assert.deepEqual(r.fehler, []);
+	const neu = JSON.parse(r.allgemein_update.outlook_kategorien);
+	assert.deepEqual(neu['Bereit zur Bearbeitung'], { name: 'Infos Vollständig', farbe: 'preset4', frueher: ['AI Geprüft'] });
+	assert.equal(neu['Freigabe ausstehend'].farbe, 'preset0');
+	assert.equal(neu.Abgeschlossen.farbe, 'preset7');
+	const geprueft = cv.validiereConfig({ ...ALT, aktiv: true, outlook_kategorien: r.allgemein_update.outlook_kategorien }, PF);
+	assert.equal(geprueft.gueltig, true, geprueft.fehler.join('|'));
+	const p = k.plan(geprueft.config.outlook_kategorien, 'Abgeschlossen');
+	assert.deepEqual(k.neueKategorien(['AI Geprüft', 'Privat'], p), ['Privat', 'Erledigt']);
+	// erneuter Abgleich ohne Änderung bleibt ruhig
+	const zweit = cs.abgleichen({ allgemein: { ...ALT, outlook_kategorien: r.allgemein_update.outlook_kategorien }, pflichtfelder: PF, reiterAllgemein: i.Einstellungen, reiterBereiche: i.Bereiche, validieren: (a, pp) => cv.validiereConfig({ ...a, aktiv: true }, pp) });
+	assert.equal(zweit.allgemein_update.outlook_kategorien, undefined);
+});

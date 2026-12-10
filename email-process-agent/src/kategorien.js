@@ -29,9 +29,9 @@ function configPruefen(roh, fehler, bekannteStatus) {
 	return out;
 }
 
-/** Alle Kategorienamen, die das System verwaltet. */
+/** Alle Kategorienamen, die das System verwaltet (auch frühere Namen nach einer Umbenennung, damit sie verschwinden). */
 function systemNamen(kategorien) {
-	return [...new Set(Object.values(kategorien || {}).map((k) => k.name))];
+	return [...new Set(Object.values(kategorien || {}).flatMap((k) => [k.name, ...(Array.isArray(k.frueher) ? k.frueher : [])]))];
 }
 
 /**
