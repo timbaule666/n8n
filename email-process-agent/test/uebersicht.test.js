@@ -83,3 +83,34 @@ test('Tagesübersicht ohne Übersichtsseite: kein Link in der Teams-Meldung', ()
 	assert.doesNotMatch(t, /href|Alle Vorgänge ansehen|Link gültig/);
 	assert.equal(u.SEITE_AKTIV, false);
 });
+
+test('Tagesbericht: Zahlen aus dem Audit-Log von heute, Karte mit drei Kacheln', () => {
+	const TAG = '2026-12-09T23:00:00.000Z';
+	const a = (x) => ({ kunde_id: 'k1', createdAt: '2026-12-10T09:00:00.000Z', alt: null, ...x });
+	const audit = [
+		a({ typ: 'STATUS', neu: 'Neu', vorgangs_id: 'V1' }),
+		a({ typ: 'STATUS', neu: 'Neu', vorgangs_id: 'V2' }),
+		a({ typ: 'STATUS', neu: 'Neu', vorgangs_id: 'V0', createdAt: '2026-12-09T22:59:00.000Z' }), // gestern
+		a({ typ: 'STATUS', neu: 'Neu', vorgangs_id: 'X', kunde_id: 'k2' }), // anderer Kunde
+		a({ typ: 'ZUORDNUNG', neu: 'V3', vorgangs_id: 'V3' }),
+		a({ typ: 'SYSTEM', neu: 'nicht verarbeitet: auto_antwort', vorgangs_id: '' }),
+		a({ typ: 'SYSTEM', neu: 'nicht verarbeitet: eigene_mail', vorgangs_id: '' }),
+		a({ typ: 'DEDUPE', neu: 'Duplikat übersprungen', vorgangs_id: 'V1' }),
+		a({ typ: 'STATUS', alt: 'Bereit zur Bearbeitung', neu: 'Abgeschlossen', vorgangs_id: 'V4' }),
+		a({ typ: 'STATUS', alt: 'Bereit zur Bearbeitung', neu: 'Abgeschlossen', vorgangs_id: 'V4' }),
+	];
+	const g = u.gruppieren({ kunde_id: 'k1', vorgaenge: [vg({ status: 'Warten auf Kunde' }), vg({ status: 'Freigabe ausstehend' })], jetzt: JETZT });
+	const z = u.tagesberichtZahlen({ kunde_id: 'k1', audit, gruppen: g, tag_start: TAG });
+	assert.deepEqual(z, { eingegangen: 4, neu: 2, antworten: 1, aussortiert: 1, warten: 1, erledigt: 1, offen: { freigabe: 1, bereit: 0, klaerung: 0 } });
+	const k = u.tagesberichtKarte({ zahlen: z, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin' });
+	assert.equal(k.body[0].text, 'Tagesbericht');
+	assert.equal(k.body[1].text, 'Donnerstag, 10. Dezember 2026');
+	assert.deepEqual(k.body[2].columns.map((c) => [c.items[0].text, c.items[1].text]), [['4', 'Emails eingegangen'], ['1', 'Warten auf Antwort'], ['1', 'Erledigt']]);
+	assert.match(JSON.stringify(k), /Rückfrage freigeben: \*\*1\*\*/);
+	assert.equal(k.actions, undefined);
+	assert.doesNotMatch(JSON.stringify(k), /Melanie|mb@x\.de|Paletten/);
+	const html = u.tagesbericht({ zahlen: z, jetzt: '2026-12-10T15:50:00.000Z', zone: 'Europe/Berlin' });
+	assert.match(html, /📊 Tagesbericht/);
+	const m = html.match(/<!--EPA_KARTE:([A-Za-z0-9+/=]+)-->/);
+	assert.deepEqual(JSON.parse(Buffer.from(m[1], 'base64').toString('utf8')), k);
+});

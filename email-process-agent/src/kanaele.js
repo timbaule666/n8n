@@ -7,7 +7,7 @@ const KANAELE = Object.freeze([
 	{ art: 'rueckfragen', name: '2 Rückfragen', text: 'Offene Rückfragen an Kunden freigeben, bearbeiten oder ablehnen; Antworten mit weiter fehlenden Angaben' },
 	{ art: 'warten', name: '3 Warten auf Kunde', text: 'Rückfrage ist verschickt, die Antwort des Kunden steht aus. Die Karte verschwindet, sobald der Kunde antwortet.' },
 	{ art: 'ansehen', name: '4 Bitte ansehen', text: 'Keine normale Anfrage, aber ein Mitarbeiter muss entscheiden: Stornierung, Reklamation, Rückruf, Manipulationsverdacht, Kunde reagiert nicht, Unklares' },
-	{ art: 'system', name: '5 Systemmeldungen', text: 'Technik und Betrieb: Zustellfehler, Zustelltest, Regel-Abgleich, Tagesübersicht' },
+	{ art: 'system', name: '5 Systemmeldungen', text: 'Technik und Betrieb: Zustellfehler, Zustelltest, Regel-Abgleich, Tagesbericht' },
 	{ art: 'logs', name: '6 Logs', text: 'Protokoll: eine Abschlusskarte pro Vorgang' },
 ]);
 const ARTEN = KANAELE.map((k) => k.art);
@@ -46,6 +46,7 @@ const ZUORDNUNG = Object.freeze({
 	zustelltest_fehlgeschlagen: 'system',
 	regeln_google_sheet: 'system',
 	tagesuebersicht: 'system',
+	tagesbericht: 'system',
 	// Betreiber-Info: Entwurf wurde direkt in Outlook gesendet (die Warten-Karte kommt trotzdem)
 	manuell_gesendet: 'system',
 	kalender_kalender_fehler: 'system',

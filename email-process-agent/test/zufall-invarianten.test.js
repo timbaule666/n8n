@@ -215,7 +215,7 @@ const SOLL_KANAL = {
 	antwort_gemeldet: 'ansehen', antwort_storno: 'ansehen', antwort_zusatzinfo: 'ansehen', antwort_manipulation: 'ansehen', manipulation: 'ansehen',
 	systemwarnung_manipulation: 'ansehen', zuordnung_unklar: 'ansehen', klassifizierung_unklar: 'ansehen', weiteres_anliegen: 'ansehen', extraktion_fehlgeschlagen: 'ansehen',
 	max_runden: 'ansehen', keine_reaktion: 'ansehen', nicht_zugestellt: 'ansehen', keine_anfrage_storno: 'ansehen', keine_anfrage_reklamation: 'ansehen',
-	freigabe_nicht_zugestellt: 'system', zustelltest_fehlgeschlagen: 'system', regeln_google_sheet: 'system', tagesuebersicht: 'system',
+	freigabe_nicht_zugestellt: 'system', zustelltest_fehlgeschlagen: 'system', regeln_google_sheet: 'system', tagesuebersicht: 'system', tagesbericht: 'system',
 	manuell_gesendet: 'system', kalender_kalender_fehler: 'system', unbekannter_anlass: 'system',
 	log_karte: 'logs',
 };

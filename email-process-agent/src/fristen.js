@@ -170,6 +170,25 @@ function berechneFrist(start, stunden, cfg) {
 	throw new Error('Frist konnte nicht berechnet werden (keine Arbeitstage gefunden)');
 }
 
+/**
+ * Tagesbericht (EPA-13): fällig am Geschäftstag `vorlaufMinuten` vor Ende der Geschäftszeit.
+ * EPA-13 läuft im Takt von `taktMinuten` (stündlich :50); das Fenster ist genau einen Takt lang, damit pro Tag
+ * genau ein Lauf sendet: [Sendezeit − (Takt − Toleranz), Sendezeit + Toleranz).
+ * @returns {{ faellig: boolean, senden_um: string, tag_start: string }} tag_start = Tagesbeginn (UTC-ISO) in der Zeitzone des Kunden
+ */
+function tagesberichtFaellig(zeitpunkt, cfg, { vorlaufMinuten = 10, taktMinuten = 60, toleranzMinuten = 5 } = {}) {
+	const z = zeitConfig(cfg);
+	const d = zuDateTime(zeitpunkt, z.zeitzone);
+	const senden = d.set({ ...z.bis, second: 0, millisecond: 0 }).minus({ minutes: vorlaufMinuten });
+	const ab = senden.minus({ minutes: taktMinuten - toleranzMinuten });
+	const bis = senden.plus({ minutes: toleranzMinuten });
+	return {
+		faellig: istArbeitstag(d, z, {}) && d >= ab && d < bis,
+		senden_um: senden.toISO(),
+		tag_start: d.startOf('day').toUTC().toISO(),
+	};
+}
+
 /** true, wenn die Frist zum Zeitpunkt `jetzt` überschritten ist. */
 function istUeberfaellig(frist, jetzt) {
 	if (!frist) return false;
@@ -186,6 +205,7 @@ module.exports = {
 	feiertage,
 	zeitConfig,
 	istGeschaeftszeit,
+	tagesberichtFaellig,
 	berechneFrist,
 	istUeberfaellig,
 };

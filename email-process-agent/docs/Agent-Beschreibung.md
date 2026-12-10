@@ -153,7 +153,7 @@ Jeder Kunde bekommt dasselbe Team-Layout. Der Baustein „Teams einrichten“ le
 | **2 Rückfragen** | Nur **offene Freigaben** (Entwurf prüfen, freigeben, bearbeiten, ablehnen) sowie Kundenantworten mit weiter fehlenden Angaben und leere Antworten. Abgelehnte oder überholte Karten werden an Ort und Stelle als erledigt markiert. |
 | **3 Warten auf Kunde** | Rückfrage ist verschickt, Antwort steht aus („⏳ Wartet auf Antwort des Kunden“ mit Gefragtem und Frist). Die Karte wandert nach dem Versand aus „2 Rückfragen“ hierher und verschwindet, sobald der Kunde antwortet, die Mail nicht ankam oder der Kunde nicht reagiert. |
 | **4 Bitte ansehen** | Keine normale Anfrage, aber ein Mensch muss entscheiden: Stornierung (auch in einer Antwort), Inhalt nur im Anhang, Mischmail mit weiterem Anliegen, Manipulationsverdacht (nur bei bearbeiteten Mails), unklare Zuordnung/Klassifizierung, fehlgeschlagene Extraktion, maximale Rundenzahl erreicht, Kunde reagiert nicht, unzustellbare Rückfrage |
-| **5 Systemmeldungen** | Technik und Betrieb: Zustellfehler von Freigabe-Nachrichten, Zustelltest, Regel-Abgleich, Tagesübersicht, Kalenderfehler |
+| **5 Systemmeldungen** | Technik und Betrieb: Zustellfehler von Freigabe-Nachrichten, Zustelltest, Regel-Abgleich, Tagesbericht, Kalenderfehler |
 | **6 Logs** | Eine Abschlusskarte pro Vorgang (Protokoll) |
 
 Unbekannte Anlässe landen im Systemkanal und nicht bei den Sachbearbeitern.
@@ -219,7 +219,7 @@ Jeder Wechsel wird im Audit protokolliert.
 | **Watchdog (EPA-06)** | Prüft regelmäßig Postfach-Verbindung, Teams, KI-Dienst, hängende Vorgänge, Fehlerprotokoll und „Stille“ (zu lange keine Mail) und meldet Störungen. |
 | **Error-Handler (EPA-05)** | Zentrale Fehlerbehandlung mit Fehlerklassen: Vorgang sichern, Fehler protokollieren (ohne Inhalte), Alarm auslösen. |
 | **Zustelltest (EPA-11)** | Schickt eine Kontrollmail an ein Prüfpostfach. Nach einer Unzustellbarkeit werden betroffene Rückfragen nach erfolgreichem Test erneut zur Freigabe gestellt. |
-| **Tagesübersicht (EPA-13)** und **Übersicht-Seite je Kunde (EPA-12)** | Überblick über die Vorgänge. Ein Betreiber-Dashboard (EPA-14) ist gebaut, aber nicht aktiv. |
+| **Tagesbericht (EPA-13, Teams-Karte vor Feierabend)** und **Übersicht-Seite je Kunde (EPA-12)** | Überblick über die Vorgänge. Ein Betreiber-Dashboard (EPA-14) ist gebaut, aber nicht aktiv. |
 | **Löschjob (EPA-08)** | Löscht Daten nach der Aufbewahrungsfrist. Gebaut, **noch nicht aktiv**. |
 | **Regeln aus Google Sheets (EPA-09/10, SW Regeln abgleichen)** | Der Kunde ändert Pflichtfelder, Texte und Fristen in einem Sheet. Der Agent prüft die Änderungen und übernimmt nur gültige. |
 | **KI-Qualitäts-Prüfstand (EPA-T1)** | Testet Prompt-Versionen gegen Testfälle, ohne Nebenwirkungen. |

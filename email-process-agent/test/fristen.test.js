@@ -120,3 +120,21 @@ test('beliebige Arbeitstage (nur Samstag 08-09 Uhr)', () => {
 	const cfg = { ...NRW, geschaeftszeiten: { tage: [6], von: '08:00', bis: '09:00' } };
 	assert.equal(lokal(berechneFrist('2026-10-14T10:00:00+02:00', 1.5, cfg)), '2026-10-24T08:30');
 });
+
+test('Tagesbericht: genau ein Lauf (stündlich :50) sendet, 10 Min vor Geschäftsende', () => {
+	const { tagesberichtFaellig } = require('../src/fristen');
+	const cfg = { ...NRW, geschaeftszeiten: { tage: [1, 2, 3, 4, 5], von: '08:00', bis: '17:00' } };
+	// Do 10.12.2026, Winterzeit: 16:50 Berlin = 15:50Z
+	const lauf = (h) => tagesberichtFaellig(`2026-12-10T${String(h - 1).padStart(2, '0')}:50:03.000Z`, cfg).faellig;
+	assert.deepEqual([13, 14, 15, 16, 17, 18, 19].map(lauf), [false, false, false, true, false, false, false]);
+	const f = tagesberichtFaellig('2026-12-10T15:50:03.000Z', cfg);
+	assert.equal(f.tag_start, '2026-12-09T23:00:00.000Z');
+	assert.equal(lokal(f.senden_um), '2026-12-10T16:50');
+	// Ende 16:30 -> Lauf 15:50 sendet (einziger im Fenster)
+	const halb = { ...cfg, geschaeftszeiten: { ...cfg.geschaeftszeiten, bis: '16:30' } };
+	const l2 = (h) => tagesberichtFaellig(`2026-12-10T${String(h - 1).padStart(2, '0')}:50:03.000Z`, halb).faellig;
+	assert.deepEqual([14, 15, 16, 17].map(l2), [false, true, false, false]);
+	// Samstag und Feiertag (1. Weihnachtstag, Fr 25.12.2026): nichts
+	assert.equal(tagesberichtFaellig('2026-12-12T15:50:03.000Z', cfg).faellig, false);
+	assert.equal(tagesberichtFaellig('2026-12-25T15:50:03.000Z', cfg).faellig, false);
+});

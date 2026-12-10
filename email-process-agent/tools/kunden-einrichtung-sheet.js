@@ -106,7 +106,7 @@ const ck = [['Erledigt', 'Schritt', 'Details'],
  ['Testmails je gebuchtem Bereich: vollständig, mit Lücken, Antwort', 'nur Testdaten'],
  ['Regel-Sheet angelegt (EPA-10) und für den Kunden freigegeben', 'optional'],
  ['Kunde aktiv = Ja, Postfach-Kopie veröffentlicht', 'Scharf schalten'],
- ['Erste Tagesübersicht (EPA-13) gezeigt', ''],
+ ['Ersten Tagesbericht (EPA-13) gezeigt', ''],
  ].map(([s, d]) => ['FALSE', s, d])];
 tab(7, 'Checkliste', ck, INFO, [90, 520, 520], { checkbox: { col: 0, r0: 1, r1: ck.length - 1 } });
 

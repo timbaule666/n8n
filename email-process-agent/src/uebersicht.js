@@ -208,7 +208,96 @@ function zusammenfassung({ gruppen, link: url, ablauf, zone }) {
 	return zeilen.join('<br>');
 }
 
+// ---------------------------------------------------------------- Tagesbericht (EPA-13, Teams-Karte vor Feierabend)
+
+/**
+ * Zahlen für den Tagesbericht eines Kunden.
+ * Eingegangen = Mails seit tag_start laut epa_audit_log: neue Vorgänge (STATUS → "Neu"), Kundenantworten
+ * (ZUORDNUNG) und aussortierte Mails (Abwesenheitsnotiz, Blockliste …; ohne eigene Mails und Duplikate).
+ * Erledigt = Vorgänge, die seit tag_start auf "Abgeschlossen" gesetzt wurden. Warten auf Antwort = aktueller Stand.
+ */
+function tagesberichtZahlen({ kunde_id, audit, gruppen, tag_start }) {
+	const ab = ms(tag_start);
+	const heute = (audit || []).filter((a) => a && a.kunde_id === kunde_id && ms(a.createdAt) >= ab);
+	const neu = heute.filter((a) => a.typ === 'STATUS' && a.neu === 'Neu' && !a.alt).length;
+	const antworten = heute.filter((a) => a.typ === 'ZUORDNUNG').length;
+	const aussortiert = heute.filter((a) => a.typ === 'SYSTEM' && /^nicht verarbeitet: /.test(String(a.neu || '')) && a.neu !== 'nicht verarbeitet: eigene_mail').length;
+	const erledigt = new Set(heute.filter((a) => a.typ === 'STATUS' && a.neu === 'Abgeschlossen').map((a) => a.vorgangs_id)).size;
+	const z = zaehlen(gruppen);
+	return {
+		eingegangen: neu + antworten + aussortiert, neu, antworten, aussortiert,
+		warten: z.kunde || 0,
+		erledigt,
+		offen: { freigabe: z.freigabe || 0, bereit: z.bereit || 0, klaerung: z.klaerung || 0 },
+	};
+}
+
+const TAGE = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+
+function datumLang(iso, zone) {
+	try {
+		const d = new Date(iso);
+		const teile = Object.fromEntries(new Intl.DateTimeFormat('de-DE', { timeZone: zone || 'Europe/Berlin', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).formatToParts(d).map((p) => [p.type, p.value]));
+		return `${teile.weekday}, ${teile.day}. ${teile.month} ${teile.year}`;
+	} catch (e) { return `${TAGE[new Date(iso).getUTCDay()]}, ${new Date(iso).toISOString().slice(0, 10)}`; }
+}
+
+function mehrzahl(n, eins, viele) {
+	return `${n} ${n === 1 ? eins : viele}`;
+}
+
+/** Adaptive Card 1.4 "Tagesbericht". */
+function tagesberichtKarte({ zahlen: z, jetzt, zone, link: url }) {
+	const tb = (text, extra) => ({ type: 'TextBlock', text, wrap: true, ...(extra || {}) });
+	const kachel = (zahl, titel, farbe) => ({
+		type: 'Column', width: 'stretch', items: [
+			tb(String(zahl), { size: 'extraLarge', weight: 'bolder', color: farbe, horizontalAlignment: 'center', spacing: 'None' }),
+			tb(titel, { size: 'small', isSubtle: true, horizontalAlignment: 'center', spacing: 'None' }),
+		],
+	});
+	const teile = [];
+	if (z.neu) teile.push(mehrzahl(z.neu, 'neue Anfrage', 'neue Anfragen'));
+	if (z.antworten) teile.push(mehrzahl(z.antworten, 'Kundenantwort', 'Kundenantworten'));
+	if (z.aussortiert) teile.push(`${z.aussortiert} aussortiert (z. B. Abwesenheitsnotiz)`);
+	const body = [
+		tb('Tagesbericht', { size: 'large', weight: 'bolder', spacing: 'None' }),
+		tb(datumLang(jetzt, zone), { isSubtle: true, spacing: 'None' }),
+		{ type: 'ColumnSet', spacing: 'Large', separator: true, columns: [
+			kachel(z.eingegangen, 'Emails eingegangen', 'accent'),
+			kachel(z.warten, 'Warten auf Antwort', 'warning'),
+			kachel(z.erledigt, 'Erledigt', 'good'),
+		] },
+	];
+	if (teile.length) body.push(tb(`Eingegangen: ${teile.join(' · ')}`, { size: 'small', isSubtle: true, spacing: 'Medium' }));
+	const offen = [
+		z.offen.freigabe ? `Rückfrage freigeben: **${z.offen.freigabe}**` : null,
+		z.offen.bereit ? `Angaben vollständig: **${z.offen.bereit}**` : null,
+		z.offen.klaerung ? `Bitte ansehen: **${z.offen.klaerung}**` : null,
+	].filter(Boolean);
+	if (offen.length) {
+		body.push({ type: 'Container', style: 'emphasis', spacing: 'Medium', items: [
+			tb('NOCH BEI EUCH OFFEN', { size: 'small', weight: 'bolder', isSubtle: true, spacing: 'None' }),
+			tb(offen.join('  ·  '), { spacing: 'Small' }),
+		] });
+	}
+	const karte = { type: 'AdaptiveCard', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', version: '1.4', body };
+	if (url && /^https:\/\//.test(url)) karte.actions = [{ type: 'Action.OpenUrl', title: 'Alle Vorgänge ansehen', url }];
+	return karte;
+}
+
+/** Teams-Meldung: Text (Rückfall, falls Teams die Karte ablehnt) plus Karte im Marker <!--EPA_KARTE:base64-->. */
+function tagesbericht({ zahlen: z, jetzt, zone, link: url }) {
+	const karte = tagesberichtKarte({ zahlen: z, jetzt, zone, link: url });
+	const text = [
+		`<b>📊 Tagesbericht ${esc(datumLang(jetzt, zone))}</b>`,
+		`Emails eingegangen: <b>${z.eingegangen}</b>`,
+		`Warten auf Antwort: <b>${z.warten}</b>`,
+		`Erledigt: <b>${z.erledigt}</b>`,
+	].join('<br>');
+	return `${text}<!--EPA_KARTE:${Buffer.from(JSON.stringify(karte), 'utf8').toString('base64')}-->`;
+}
+
 module.exports = {
 	BETREIBER, LINK_TAGE, PFAD, GRUPPEN, SEITE_AKTIV, tokenErzeugen, tokenHash, istGueltigesToken, link, zugangZeile, zugangPruefen,
-	gruppieren, zaehlen, esc, seite, seiteMeldung, zusammenfassung,
+	gruppieren, zaehlen, esc, seite, seiteMeldung, zusammenfassung, tagesberichtZahlen, tagesberichtKarte, tagesbericht,
 };

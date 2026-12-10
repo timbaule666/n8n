@@ -98,7 +98,7 @@ function auswerten({ configs, gueltig, vorgaenge, freigaben, system, fehler, zug
 		if (!k.config_ok) melden('kritisch', `${n}: Config ungültig – der Agent arbeitet für diesen Kunden nicht vollständig`, {
 			titel: 'Config ungültig', kunde: n,
 			was: 'Die Einstellungen dieses Kunden (epa_config_allgemein bzw. Pflichtfelder) sind unvollständig oder fehlerhaft.',
-			folge: 'Nachfassen, Zustelltest und Tagesübersicht laufen für diesen Kunden nicht.',
+			folge: 'Nachfassen, Zustelltest und Tagesbericht laufen für diesen Kunden nicht.',
 			tun: 'In n8n „EPA SW Config laden“ mit der kunde_id ausführen; die Fehlermeldung nennt das Feld. Danach die Config korrigieren.',
 		});
 		if (k.outlook.ok === false) melden('kritisch', `${n}: Outlook-Postfach nicht erreichbar – Credential in n8n neu verbinden, bis dahin werden keine Mails abgeholt`, {

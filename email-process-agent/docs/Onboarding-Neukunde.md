@@ -44,8 +44,8 @@ Stand 2026-10-14 (M7). Ein Workflow-Satz bedient alle Kunden. Pro Kunde kommen d
 3. **Config prüfen:** `EPA SW Config laden` manuell mit `{"kunde_id": "<kürzel>"}` ausführen. Erwartet: `config` ohne Fehler. Fehlermeldungen nennen das Feld.
 4. **Testphase:** Mit dem Testpostfach bzw. einem Testabsender 5–10 typische Mails schicken: vollständig, mit Lücken, Antwort, Newsletter, Abwesenheitsnotiz. Freigaben über die Links testen.
 5. **Optional: Regeln im Google Sheet:** „EPA-10 Regel-Sheet anlegen“ ausführen und das Sheet für den Kunden freigeben (siehe `Regeln-Google-Sheets.md`).
-6. **Scharf schalten:** `aktiv = true`, Postfach-Kopie veröffentlichen. EPA-04, EPA-06, EPA-08 und EPA-13 (Tagesübersicht) laufen für alle Kunden mit.
-7. **Übersicht zeigen:** EPA-13 manuell starten. Der Kunde bekommt die erste Tagesübersicht mit dem Link zu seiner Übersichtsseite in seinen Kanal.
+6. **Scharf schalten:** `aktiv = true`, Postfach-Kopie veröffentlichen. EPA-04, EPA-06, EPA-08 und EPA-13 (Tagesbericht) laufen für alle Kunden mit.
+7. **Übersicht zeigen:** EPA-13 manuell starten. Der Kunde bekommt den ersten Tagesbericht (Teams-Karte) in seinen Kanal Systemmeldungen.
 
 ## 4. Datentrennung zwischen Kunden
 - Jede Zeile in allen Tabellen trägt `kunde_id`. Die Sub-Workflows lesen und schreiben immer mit `kunde_id` im Filter (auch bei Vorgängen, Freigaben, Audit).
