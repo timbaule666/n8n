@@ -156,3 +156,34 @@ test('terminPruefen: Status und Ablauf', () => {
 	assert.equal(k.terminPruefen({ ...t, ablauf: '2026-10-01T00:00:00Z' }, JETZT).status, 410);
 	assert.equal(k.terminPruefen(null, JETZT).status, 404);
 });
+
+test('Kartenteil: eine Karte pro Terminanfrage, je freie Zeit ein Knopf (höchstens 3), Fehler ohne Knopf', () => {
+	const k = require('../src/kalender');
+	const p = { art: 'zeitraum', datum: '2026-12-18', von: '08:00', bis: '12:00', hinweise: [] };
+	const opt = [0, 1, 2, 3].map((i) => ({ start_iso: `2026-12-18T0${7 + i}:00:00.000Z`, ende_iso: '', text: `Fr 18.12.2026, ${8 + i}:00–${9 + i}:00 Uhr` }));
+	const html = k.kartenTeil({ plan: p, ergebnis: { frei: true, konflikte: [] }, link: 'https://x.de/webhook/epa-kalender?t=abc', ablaufText: '21.12.2026, 10:00', optionen: opt });
+	assert.match(html, /📅 Kalender geprüft/);
+	assert.match(html, /✅ <b>Im Wunschzeitraum ist etwas frei\.<\/b>/);
+	const links = [...html.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].map((m) => [m[1], m[2]]);
+	assert.deepEqual(links, [
+		['https://x.de/webhook/epa-kalender?t=abc&amp;o=0', '📅 8:00–9:00 Uhr eintragen'],
+		['https://x.de/webhook/epa-kalender?t=abc&amp;o=1', '📅 9:00–10:00 Uhr eintragen'],
+		['https://x.de/webhook/epa-kalender?t=abc&amp;o=2', '📅 10:00–11:00 Uhr eintragen'],
+	]);
+	assert.match(html, /• Fr 18\.12\.2026, 11:00–12:00 Uhr/); // vierte Zeit nur als Zeile (Seite zeigt alle)
+	const fehler = k.kartenTeil({ plan: p, fehler: 'Timeout' });
+	assert.match(fehler, /Kalender konnte nicht gelesen werden/);
+	assert.doesNotMatch(fehler, /<a /);
+	const nichts = k.kartenTeil({ plan: p, ergebnis: { frei: false, konflikte: [] }, optionen: [] });
+	assert.match(nichts, /direkt in Outlook planen/);
+	assert.doesNotMatch(nichts, /<a /);
+});
+
+test('Eintragen-Seite: Vorwahl aus dem Knopf, ungültige Vorwahl -> erste Zeit', () => {
+	const k = require('../src/kalender');
+	const seite = (t, b) => b;
+	const termin = { vorgangs_id: 'V-2026-0001', titel: 'Termin', wunsch_text: '', vorschlaege: [{ start_iso: 'a', text: 'A' }, { start_iso: 'b', text: 'B' }] };
+	assert.match(k.seiteFormular(seite, { token: 't', termin, gewaehlt: 1 }), /value="1" checked/);
+	assert.match(k.seiteFormular(seite, { token: 't', termin, gewaehlt: 9 }), /value="0" checked/);
+	assert.match(k.seiteFormular(seite, { token: 't', termin }), /value="0" checked/);
+});

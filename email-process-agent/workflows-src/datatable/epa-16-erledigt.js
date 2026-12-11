@@ -25,7 +25,7 @@ module.exports = function () {
 	wf.notiz('Notiz Zweck', [-120, -560], [
 		'## EPA-16 Erledigt-Endpunkt',
 		'**Zweck:** Seite hinter dem Knopf „✅ Erledigt – Karte entfernen“ auf den Karten in „1 Vollständige Anfragen“ (Link von EPA SW Benachrichtigen, src/erledigt.js). GET zeigt eine Bestätigung (ändert nichts, Link-Vorschauen lösen nichts aus); POST schließt den Vorgang ab.',
-		'**Abschluss:** Link verbrauchen (atomar, bedingtes Update auf verbraucht_am leer) → Status „Abgeschlossen“ (SW Status setzen, Auslöser Mitarbeiter:<Name>; schickt die Abschlusskarte nach „Logs“) → Karte aus „Vollständige Anfragen“ entfernen (Postfach-Kopie, teams_kanal_loeschen).',
+		'**Abschluss:** Link verbrauchen (atomar, bedingtes Update auf verbraucht_am leer) → Status „Abgeschlossen“ (SW Status setzen, Auslöser Mitarbeiter:<Name>; schickt die Abschlusskarte nach „Logs“) → Karte aus „Vollständige Anfragen“ entfernen (Postfach-Kopie, teams_kanal_loeschen) → war ein Termin eingetragen (EPA-15), Terminbestätigung als Entwurf im Thread anlegen (feste Vorlage, entwurf.terminBestaetigung; gesendet wird nur aus Outlook).',
 		'**Sicherheit:** Token einmalig, nur Hash gespeichert (epa_erledigt_links), gültig 30 Tage. Nur bei Status „Bereit zur Bearbeitung“. Name aus Freigebern/Vertretern der Config (Protokoll). Der Kunde bekommt keine Nachricht.',
 		'**Trigger:** Webhook GET/POST /webhook/epa-erledigt. Muss veröffentlicht sein. Keine Credentials nötig.',
 	].join('\n'), { breite: 900, hoehe: 300 });
@@ -122,16 +122,61 @@ return [{ json: { status: 409, html: freigabe.seiteMeldung('Bereits erledigt', '
 		['team_id', 'string', `={{ ${P}.teams.team_id }}`],
 		['channel_id', 'string', `={{ ${P}.teams.channel_id }}`],
 	], { onError: 'continueRegularOutput', alwaysOutputData: true });
-	const seite = wf.code('Seite: erledigt', [2860, 220], ['freigabe'], `
+	// ---------------------------------------------------------------- Terminbestätigung als Entwurf
+	// Wurde für den Vorgang ein Termin eingetragen (EPA-15, daten.gewaehlt), liegt danach eine Bestätigung als Entwurf
+	// im Thread. Gesendet wird nur aus Outlook (keine Mail ohne Freigabe). Fehler hier stören den Abschluss nicht.
+	const terminLesen = wf.tabelle('Eingetragenen Termin lesen', [2860, 60], 'get', 'epa_kalender_termine', {
+		bedingungen: [
+			['vorgangs_id', 'eq', `={{ ${P}.vorgangs_id }}`],
+			['kunde_id', 'eq', `={{ ${P}.kunde_id }}`],
+			['status', 'eq', 'eingetragen'],
+		],
+		sortierung: ['entschieden_am', 'DESC'],
+	}, { alwaysOutputData: true, onError: 'continueRegularOutput' });
+	const bestFrage = wf.node('Termin eingetragen?', 'n8n-nodes-base.if', [3080, 60], {
+		conditions: bedingungen([bedingung(`={{ $('Status: Abgeschlossen').first().json.ok === true && (() => { try { return Boolean(JSON.parse($json.daten || '{}').gewaehlt); } catch (e) { return false; } })() }}`, { type: 'boolean', operation: 'true', singleValue: true })]),
+		options: { looseTypeValidation: true },
+	});
+	const configLaden = wf.aufruf('Config laden', [3300, -20], 'EPA SW Config laden', [
+		['kunde_id', 'string', `={{ ${P}.kunde_id }}`],
+		['postfach', 'string', ''],
+	], { onError: 'continueRegularOutput', alwaysOutputData: true });
+	const bestBauen = wf.code('Bestätigung bauen', [3520, -20], ['entwurf', 'datenTabellen'], `
+const c = ($input.first().json || {}).config;
+if (!c) return [{ json: { ok: false } }];
+const t = $('Eingetragenen Termin lesen').first().json;
+const v = datenTabellen.zeileLesen($('Vorgang lesen').first().json, 'epa_vorgaenge');
+let d = {};
+try { d = JSON.parse(t.daten || '{}') || {}; } catch (e) { d = {}; }
+const cfg = entwurf.sprachConfig(c, v.sprache);
+const name = entwurf.ansprechpartner(v.extrahierte_daten, (c.vorgangstypen || {})[v.vorgangstyp] || [], v.absender_name);
+const b = entwurf.terminBestaetigung({ config: cfg, name, gewaehlt: d.gewaehlt, zone: d.zone || c.zeitzone, referenz: c.vorgangsnummer_im_betreff === true ? '' : entwurf.referenzZeile(v.vorgangs_id, c, v.sprache) });
+return [{ json: { ok: true, html: b.html, termin_id: t.termin_id, message_id: v.letzte_message_id || v.erste_message_id, betreff_mit_id: c.vorgangsnummer_im_betreff === true } }];
+`, { onError: 'continueRegularOutput' });
+	const bestAnlegen = wf.aufrufDynamisch('Bestätigung als Entwurf anlegen', [3740, -20], `={{ ${P}.postfach_workflow_id }}`, [
+		['aktion', 'string', 'entwurf_anlegen'],
+		['postfach', 'string', `={{ ${P}.postfach }}`],
+		['graph_id', 'string', ''],
+		['internet_message_id', 'string', '={{ $json.message_id }}'],
+		['entwurf_id', 'string', ''],
+		['freigabe_id', 'string', '={{ $json.termin_id }}'],
+		['vorgangs_id', 'string', `={{ ${P}.vorgangs_id }}`],
+		['html', 'string', '={{ $json.html }}'],
+		['betreff_mit_id', 'boolean', '={{ $json.betreff_mit_id }}'],
+	], { onError: 'continueRegularOutput', alwaysOutputData: true });
+
+	const seite = wf.code('Seite: erledigt', [3960, 220], ['freigabe'], `
 const s = $('Status: Abgeschlossen').first().json || {};
 const p = $('Prüfen').first().json;
 const k = $('Karte entfernen').isExecuted ? ($('Karte entfernen').first().json || {}) : {};
 if (s.ok !== true) return [{ json: { status: 500, html: freigabe.seiteMeldung('Nicht abgeschlossen', 'Der Vorgang ' + p.vorgangs_id + ' konnte nicht abgeschlossen werden. Bitte später erneut versuchen oder die Entwicklung informieren.', 'fehler') } }];
 const karte = k.geloescht === true ? 'Die Karte wurde aus „Vollständige Anfragen“ entfernt.' : 'Die Karte in „Vollständige Anfragen“ konnte nicht automatisch entfernt werden, bitte dort ausblenden.';
-return [{ json: { status: 200, html: freigabe.seiteMeldung('Erledigt', 'Vorgang ' + p.vorgangs_id + ' ist abgeschlossen. ' + karte + ' Die Abschlusskarte steht in „Logs“.', 'ok') } }];
+const b = $('Bestätigung als Entwurf anlegen').isExecuted ? ($('Bestätigung als Entwurf anlegen').first().json || {}) : null;
+const entwurf = !b ? '' : b.entwurf_id ? ' Eine Terminbestätigung liegt als Entwurf in Outlook (Antwort auf die Mail des Kunden) – bitte prüfen und senden.' : ' Die Terminbestätigung konnte nicht als Entwurf angelegt werden, bitte selbst schreiben.';
+return [{ json: { status: 200, html: freigabe.seiteMeldung('Erledigt', 'Vorgang ' + p.vorgangs_id + ' ist abgeschlossen. ' + karte + entwurf + ' Die Abschlusskarte steht in „Logs“.', 'ok') } }];
 `);
 
-	const antwort = wf.node('Seite ausliefern', 'n8n-nodes-base.respondToWebhook', [3080, 0], {
+	const antwort = wf.node('Seite ausliefern', 'n8n-nodes-base.respondToWebhook', [4180, 0], {
 		respondWith: 'text',
 		responseBody: '={{ $json.html }}',
 		options: { responseCode: '={{ $json.status }}', responseHeaders: SEITE_HEADER },
@@ -148,7 +193,10 @@ return [{ json: { status: 200, html: freigabe.seiteMeldung('Erledigt', 'Vorgang 
 	wf.kette(bereits, antwort);
 	wf.kette(status, karteFrage);
 	wf.verbinde(karteFrage, karteWeg, 0);
-	wf.verbinde(karteFrage, seite, 1);
-	wf.kette(karteWeg, seite, antwort);
+	wf.verbinde(karteFrage, terminLesen, 1);
+	wf.kette(karteWeg, terminLesen, bestFrage);
+	wf.verbinde(bestFrage, configLaden, 0);
+	wf.verbinde(bestFrage, seite, 1);
+	wf.kette(configLaden, bestBauen, bestAnlegen, seite, antwort);
 	return wf;
 };

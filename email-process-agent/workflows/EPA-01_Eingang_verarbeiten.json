@@ -3756,8 +3756,8 @@
           },
           "conditions": [
             {
-              "id": "2e63d09d-4762-41bf-a096-eb61643f0db3",
-              "leftValue": "={{ $('Pflichtfelder prüfen').isExecuted && $('Pflichtfelder prüfen').first().json.weg === 'bereit' && Boolean($('Config laden').first().json.config.kalender) }}",
+              "id": "5e7cbbdb-131c-4981-a7b0-49a294137031",
+              "leftValue": "={{ $json.anlass === 'bereit' && $json.stumm !== true && Boolean($('Config laden').first().json.config.kalender) }}",
               "operator": {
                 "type": "boolean",
                 "operation": "true",
@@ -3776,8 +3776,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.3,
       "position": [
-        6600,
-        -200
+        5115,
+        280
       ]
     },
     {
@@ -3792,7 +3792,8 @@
           "mappingMode": "defineBelow",
           "value": {
             "kunde_id": "={{ $('Config laden').first().json.config.kunde_id }}",
-            "vorgangs_id": "={{ $('Vorgang anlegen').first().json.vorgang.vorgangs_id }}"
+            "vorgangs_id": "={{ $('Meldung: geprüft').first().json.vorgangs_id }}",
+            "nur_ergebnis": "={{ true }}"
           },
           "matchingColumns": [],
           "schema": [
@@ -3815,6 +3816,16 @@
               "canBeUsedToMatch": true,
               "type": "string",
               "removed": false
+            },
+            {
+              "id": "nur_ergebnis",
+              "displayName": "nur_ergebnis",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "boolean",
+              "removed": false
             }
           ],
           "attemptToConvertTypes": false,
@@ -3830,11 +3841,26 @@
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.3,
       "position": [
-        6820,
-        -280
+        5115,
+        440
       ],
       "onError": "continueRegularOutput",
       "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "\n// ----- Node-Logik -----\nconst m = $('Meldung: geprüft').first().json;\nconst teil = String(($input.first().json || {}).karten_teil || '');\nreturn [{ json: { ...m, nachricht_html: teil ? m.nachricht_html + '<br><br>' + teil : m.nachricht_html } }];\n"
+      },
+      "id": "b9d5cd1a-bb6f-4cb1-aaa5-c1df5eead683",
+      "name": "Kalender an Karte anhängen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5170,
+        360
+      ]
     },
     {
       "parameters": {
@@ -3847,7 +3873,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        7040,
+        6380,
         -200
       ]
     }
@@ -4578,17 +4604,6 @@
         ]
       ]
     },
-    "Meldung: geprüft": {
-      "main": [
-        [
-          {
-            "node": "Meldung senden?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
     "Meldung senden?": {
       "main": [
         [
@@ -4687,6 +4702,17 @@
       "main": [
         [
           {
+            "node": "Ergebnis zurückgeben",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meldung: geprüft": {
+      "main": [
+        [
+          {
             "node": "Termin im Kalender prüfen?",
             "type": "main",
             "index": 0
@@ -4705,7 +4731,7 @@
         ],
         [
           {
-            "node": "Ergebnis zurückgeben",
+            "node": "Meldung senden?",
             "type": "main",
             "index": 0
           }
@@ -4716,7 +4742,18 @@
       "main": [
         [
           {
-            "node": "Ergebnis zurückgeben",
+            "node": "Kalender an Karte anhängen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kalender an Karte anhängen": {
+      "main": [
+        [
+          {
+            "node": "Meldung senden?",
             "type": "main",
             "index": 0
           }

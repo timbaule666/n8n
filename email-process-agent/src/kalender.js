@@ -309,6 +309,48 @@ function meldung({ vorgangs_id: vid, plan: p, ergebnis: r, link, ablaufText, feh
 	return z.join('<br>');
 }
 
+/** Höchstens so viele Zeit-Knöpfe auf der Karte (Teams zeigt bis zu 4 Knöpfe; der vierte ist "Erledigt"). */
+const MAX_KNOEPFE = 3;
+
+/** Link auf die Eintragen-Seite mit vorgewählter Zeit (Index in optionen). */
+function zeitLink(link, index) {
+	return `${link}&o=${index}`;
+}
+
+/** "10:00–11:00 Uhr" aus dem Vorschlagstext ("Do 18.12.2026, 10:00–11:00 Uhr"). */
+function zeitAusText(text) {
+	const t = String(text || '');
+	const i = t.lastIndexOf(', ');
+	return i >= 0 ? t.slice(i + 2) : t;
+}
+
+/**
+ * Kalender-Teil für die Karte "Angaben vollständig" (eine Karte pro Terminanfrage, bereits escaped).
+ * Jede freie Zeit (höchstens MAX_KNOEPFE) wird ein Knopf, der die Eintragen-Seite mit dieser Zeit öffnet.
+ */
+function kartenTeil({ plan: p, ergebnis: r, link, ablaufText, fehler, optionen: opt }) {
+	const z = ['<b>📅 Kalender geprüft</b>', `Wunsch: ${esc(wunschText(p))}`];
+	if (fehler) {
+		z.push('⚠️ <b>Der Kalender konnte nicht gelesen werden.</b> Bitte den Termin selbst prüfen.');
+		return z.join('<br>');
+	}
+	if (p.art === 'exakt' && r.frei) z.push('✅ <b>Der Wunschtermin ist frei.</b>');
+	else if (p.art === 'exakt') z.push(`❌ <b>Der Wunschtermin ist belegt</b> (${r.konflikte.map((k) => (k.ganztags ? 'ganztägig' : `${esc(k.von)}–${esc(k.bis)}`)).join(', ')}).`);
+	else if (r.frei) z.push('✅ <b>Im Wunschzeitraum ist etwas frei.</b>');
+	else z.push('❌ <b>Im Wunschzeitraum ist nichts frei.</b>');
+	const liste = opt || [];
+	if (!liste.length || !link) {
+		z.push('Keine freie Zeit an diesem Tag gefunden. Bitte den Termin direkt in Outlook planen.');
+		return z.join('<br>');
+	}
+	z.push(liste.length === 1 ? 'Freie Zeit zum Eintragen:' : 'Freie Zeiten zum Eintragen:');
+	for (const v of liste) z.push(`• ${esc(v.text)}`);
+	for (const h of p.hinweise || []) z.push(`ℹ️ ${esc(h)}`);
+	z.push(`<i>Zeit antippen, auf der Seite bestätigen. Eingetragen wird erst dort, der Kunde bekommt keine Nachricht. Gültig bis ${esc(ablaufText)}.</i>`);
+	const knoepfe = liste.slice(0, MAX_KNOEPFE).map((v, i) => `<a href="${esc(zeitLink(link, i))}">📅 ${esc(zeitAusText(v.text))} eintragen</a>`);
+	return z.join('<br>') + knoepfe.join('');
+}
+
 /** Auswahlmöglichkeiten für die Eintragen-Seite: Wunschtermin (falls frei), Vorschläge, Ausweichzeiten. */
 function optionen(termin) {
 	const liste = [];
@@ -322,10 +364,11 @@ function optionen(termin) {
 }
 
 /** Formular hinter dem Link (EPA-15). seite = freigabe.seite */
-function seiteFormular(seite, { token, termin }) {
+function seiteFormular(seite, { token, termin, gewaehlt }) {
 	const opt = optionen(termin);
+	const g = Number.isInteger(gewaehlt) && gewaehlt >= 0 && gewaehlt < opt.length ? gewaehlt : 0;
 	const auswahl = opt.length
-		? opt.map((v, i) => `<label style="display:block;margin:6px 0"><input type="radio" name="slot" value="${i}"${i === 0 ? ' checked' : ''}> ${esc(v.text)}</label>`).join('')
+		? opt.map((v, i) => `<label style="display:block;margin:6px 0"><input type="radio" name="slot" value="${i}"${i === g ? ' checked' : ''}> ${esc(v.text)}</label>`).join('')
 		: '<p class="hinweis">Es wurde keine freie Zeit gefunden. Bitte den Termin direkt in Outlook planen.</p>';
 	return seite(`Termin ${termin.vorgangs_id}`, `
 <div class="karte"><h1>Termin eintragen – ${esc(termin.vorgangs_id)}</h1>
@@ -365,5 +408,5 @@ function terminPruefen(termin, jetztIso) {
 
 module.exports = {
 	STANDARD, ZEITRAEUME, uhrzeitLesen, offsetMinuten, zuIso, lokal, datumText, einstellungen, plan, belegt, bewerten, ausweichen,
-	ereignis, meldung, wunschText, optionen, seiteFormular, formularLesen, terminPruefen, AKTIONEN,
+	ereignis, meldung, kartenTeil, zeitLink, zeitAusText, MAX_KNOEPFE, wunschText, optionen, seiteFormular, formularLesen, terminPruefen, AKTIONEN,
 };

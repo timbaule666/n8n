@@ -194,3 +194,19 @@ test('Runde 1: dankt die Einleitung, bedankt sich der Schluss nicht noch einmal'
 	assert.equal(e.ohneDoppeltenDank({ einleitung: 'Thank you.', schluss: 'Thanks again.' }, { sprache: 'en' }).schluss, 'We look forward to hearing from you.');
 	assert.match(e.entwurfBauen(null, { config: CONFIG, felder: FELDER, fehlende: FEHLENDE, name: '' }).text, /Wir freuen uns auf Ihre Antwort\.$/, 'Fallback-Vorlage ebenfalls nur ein Dank');
 });
+
+test('Terminbestätigung: Sie, Du, Englisch; Ort optional; Signatur und KI-Hinweis', () => {
+	const e = require('../src/entwurf');
+	const g = { start_iso: '2026-12-18T09:00:00.000Z', ende_iso: '2026-12-18T10:00:00.000Z', text: 'Fr 18.12.2026, 10:00–11:00 Uhr', ort: 'Köln' };
+	const sie = e.terminBestaetigung({ config: { sprache: 'de', anrede_stil: 'Sie', signatur: 'Mit freundlichen Grüßen', ki_hinweistext: 'KI-Hinweis' }, name: 'Anna Berg', gewaehlt: g, zone: 'Europe/Berlin' });
+	assert.match(sie.text, /^Guten Tag Anna Berg,\n\nvielen Dank für Ihre Anfrage\. Hiermit bestätigen wir Ihnen gern den folgenden Termin:\n\nFr 18\.12\.2026, 10:00–11:00 Uhr\nOrt: Köln\n/);
+	assert.match(sie.html, /Mit freundlichen Grüßen/);
+	assert.match(sie.html, /KI-Hinweis/);
+	const du = e.terminBestaetigung({ config: { sprache: 'de', anrede_stil: 'Du' }, name: '', gewaehlt: { ...g, ort: null }, zone: 'Europe/Berlin' });
+	assert.match(du.text, /^Hallo,\n\ndanke für deine Anfrage/);
+	assert.doesNotMatch(du.text, /Ort:/);
+	const en = e.terminBestaetigung({ config: { sprache: 'en' }, name: 'Anna Berg', gewaehlt: g, zone: 'Europe/Berlin' });
+	assert.match(en.text, /^Dear Anna Berg,/);
+	assert.match(en.text, /Friday(,)? 18 December 2026, 10:00–11:00/);
+	assert.match(en.text, /Location: Köln/);
+});

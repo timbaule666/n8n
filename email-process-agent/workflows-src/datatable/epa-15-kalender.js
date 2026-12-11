@@ -26,7 +26,8 @@ module.exports = function () {
 		'## EPA-15 Kalender-Endpunkt',
 		'**Zweck:** Seite hinter dem Link "Termin in den Kalender eintragen" aus der Teams-Meldung von "EPA SW Kalender prüfen". GET zeigt Anlass, Wunsch und die freien Zeiten; POST trägt die gewählte Zeit in den Kalender des Postfachs ein oder verwirft den Vorschlag.',
 		'**Sicherheit:** Token einmalig (nur Hash gespeichert), Ablaufzeit (kalender.gueltig_stunden). Übernahme atomar (bedingtes Update auf status = offen): Doppelklick → "bereits bearbeitet". Der Kunde bekommt keine Nachricht.',
-		'**Eintragen:** über den Postfach-Workflow des Kunden (Aktion kalender_eintragen). transactionId = Termin-ID verhindert doppelte Termine. Audit-Eintrag mit Zeit, ohne Inhalte.',
+		'**Eintragen:** über den Postfach-Workflow des Kunden (Aktion kalender_eintragen). transactionId = Termin-ID verhindert doppelte Termine. Audit-Eintrag mit Zeit, ohne Inhalte. Die gewählte Zeit steht danach in daten.gewaehlt (für die Terminbestätigung in EPA-16).',
+		'**Vorwahl:** Die Knöpfe auf der Karte öffnen die Seite mit ?o=<Index>; die Zeit ist dann vorausgewählt, eingetragen wird erst nach dem Klick auf der Seite.',
 		'**Trigger:** Webhook GET/POST /webhook/epa-kalender. Muss veröffentlicht sein. Keine Credentials nötig.',
 	].join('\n'), { breite: 900, hoehe: 300 });
 
@@ -45,7 +46,9 @@ const body = j.body && typeof j.body === 'object' ? j.body : {};
 const post = Object.prototype.hasOwnProperty.call(body, 'aktion') || Object.prototype.hasOwnProperty.call(body, 't');
 const token = String(post ? body.t || '' : (j.query || {}).t || '');
 const gueltig = freigabe.istGueltigesToken(token);
-return [{ json: { methode: post ? 'POST' : 'GET', token, gueltig, body: post ? body : null, hash: gueltig ? freigabe.tokenHash(crypto, token) : '__ungueltig__' } }];
+// o = vorgewählte Zeit (Knopf auf der Karte); GET ändert nichts.
+const o = Number((j.query || {}).o);
+return [{ json: { methode: post ? 'POST' : 'GET', token, gueltig, body: post ? body : null, hash: gueltig ? freigabe.tokenHash(crypto, token) : '__ungueltig__', gewaehlt: Number.isInteger(o) && o >= 0 && o < 20 ? o : null } }];
 `);
 	const terminLesen = wf.tabelle('Termin lesen', [440, 0], 'get', 'epa_kalender_termine', { bedingungen: [['token_hash', 'eq', '={{ $json.hash }}']] }, { alwaysOutputData: true });
 	const kundeLesen = wf.tabelle('Kunde lesen', [660, 0], 'get', 'epa_config_allgemein', { bedingungen: [['kunde_id', 'eq', "={{ $json.kunde_id || '__kein_kunde__' }}"]] }, { alwaysOutputData: true });
@@ -86,7 +89,7 @@ const termin = {
 	ausweichen: [],
 };
 const optionen = kalender.optionen(termin);
-if (a.methode === 'GET') return [{ json: { weg: 'antworten', status: 200, html: kalender.seiteFormular(freigabe.seite, { token: a.token, termin }) } }];
+if (a.methode === 'GET') return [{ json: { weg: 'antworten', status: 200, html: kalender.seiteFormular(freigabe.seite, { token: a.token, termin, gewaehlt: a.gewaehlt }) } }];
 if (!freigabe.istGueltigesToken(a.body && a.body.t)) return antwort(400, 'Ungültiger Link.');
 const f = kalender.formularLesen(a.body, optionen.length);
 if (!f.ok) return antwort(400, f.meldung + ' Bitte über den Link erneut öffnen.');
@@ -94,7 +97,9 @@ const basis = { termin_id: t.termin_id, kunde_id: t.kunde_id, vorgangs_id: t.vor
 if (f.aktion === 'verwerfen') return [{ json: { ...basis, weg: 'verwerfen' } }];
 const slot = optionen[f.slot];
 const zone = daten.zone || kunde.zeitzone || 'Europe/Berlin';
-return [{ json: { ...basis, weg: 'eintragen', slot_text: slot.text, ereignis: JSON.stringify(kalender.ereignis({ termin, slot, zone })) } }];
+// Gewählte Zeit merken: EPA-16 legt damit beim "Erledigt" die Terminbestätigung als Entwurf an.
+const daten_neu = JSON.stringify({ ...daten, gewaehlt: { start_iso: slot.start_iso, ende_iso: slot.ende_iso, text: slot.text, ort: termin.ort || null } });
+return [{ json: { ...basis, weg: 'eintragen', slot_text: slot.text, daten_neu, ereignis: JSON.stringify(kalender.ereignis({ termin, slot, zone })) } }];
 `);
 	const weiche = wf.node('Weiter', 'n8n-nodes-base.switch', [1320, 0], {
 		mode: 'rules',
@@ -141,7 +146,7 @@ return [{ json: { status: 'in_arbeit', entscheider: 'Teams-Kanal', entschieden_a
 const r = $input.first().json || {};
 const ok = r.ok === true;
 const fehler = ok ? '' : String(r.meldung || (r.error && (r.error.message || r.error)) || 'keine Bestätigung').replace(/\\[EPA:[^\\]]*\\]\\s*/g, '').slice(0, 200);
-return [{ json: { status: ok ? 'eingetragen' : 'fehler', event_id: ok ? r.event_id || '' : '', fehler } }];
+return [{ json: { status: ok ? 'eingetragen' : 'fehler', event_id: ok ? r.event_id || '' : '', fehler, ...(ok ? { daten: $('Prüfen').first().json.daten_neu } : {}) } }];
 `);
 	const eSchreiben = wf.tabelle('Termin vermerken', [2640, 300], 'update', 'epa_kalender_termine', { bedingungen: [['termin_id', 'eq', `={{ ${P}.termin_id }}`]] });
 	const eAudit = wf.aufruf('Eintrag protokollieren', [2860, 300], 'EPA SW Audit schreiben', [
@@ -158,7 +163,7 @@ return [{ json: { status: ok ? 'eingetragen' : 'fehler', event_id: ok ? r.event_
 const r = $('Ergebnis vermerken (Daten)').first().json;
 const p = $('Prüfen').first().json;
 return [{ json: r.status === 'eingetragen'
-	? { status: 200, html: freigabe.seiteMeldung('Termin eingetragen', 'Der Termin ' + p.slot_text + ' steht jetzt im Kalender des Postfachs. Der Kunde hat keine Nachricht bekommen – bitte bestätigen Sie den Termin wie gewohnt.', 'ok') }
+	? { status: 200, html: freigabe.seiteMeldung('Termin eingetragen', 'Der Termin ' + p.slot_text + ' steht jetzt im Kalender des Postfachs. Der Kunde hat noch keine Nachricht bekommen. Sobald Sie den Vorgang in Teams mit „Erledigt“ abschließen, liegt eine Terminbestätigung als Entwurf in Outlook bereit.', 'ok') }
 	: { status: 502, html: freigabe.seiteMeldung('Nicht eingetragen', 'Der Termin konnte nicht eingetragen werden (' + r.fehler + '). Bitte direkt in Outlook anlegen.', 'fehler') } }];
 `);
 

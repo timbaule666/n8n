@@ -306,4 +306,35 @@ function bearbeitungPruefen(text, bs) {
 	return { ok: true, text: t, bausteine_entfernt: fehlend };
 }
 
-module.exports = { MAX, VERBOTEN, sichererName, sprachConfig, ansprechpartner, abschlussTeile, bausteine, vorlageFolgerunde, ohneDoppeltenDank, vorlage, vorlageErinnerung, erinnerungBauen, huellePruefen, bearbeitbarerText, abschlussText, REFERENZ, referenzZeile, zuHtml, entwurfBauen, bearbeitungPruefen, esc };
+/**
+ * Terminbestätigung (Entwurf nach "Erledigt", EPA-16). Feste Vorlage ohne LLM; gesendet wird nur aus Outlook.
+ * gewaehlt: { start_iso, ende_iso, text, ort } aus epa_kalender_termine.daten (EPA-15).
+ * @returns {{ text: string, html: string }}
+ */
+function terminBestaetigung({ config, name, gewaehlt, zone, referenz }) {
+	const n = sichererName(name);
+	const g = gewaehlt || {};
+	const z = zone || config.zeitzone || 'Europe/Berlin';
+	let zeit = String(g.text || '');
+	if (config.sprache === 'en') {
+		try {
+			const d = new Date(g.start_iso);
+			const tag = new Intl.DateTimeFormat('en-GB', { timeZone: z, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(d);
+			const uhr = (x) => new Intl.DateTimeFormat('en-GB', { timeZone: z, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(x));
+			zeit = `${tag}, ${uhr(g.start_iso)}–${uhr(g.ende_iso)}`;
+		} catch (e) { zeit = String(g.text || ''); }
+	}
+	const ort = g.ort ? String(g.ort).slice(0, 200) : '';
+	let t;
+	if (config.sprache === 'en') {
+		t = [n ? `Dear ${n},` : 'Hello,', '', 'Thank you for your request. We are pleased to confirm the following appointment:', '', zeit, ort ? `Location: ${ort}` : null, '', 'If this time no longer suits you, please let us know.'];
+	} else if (config.anrede_stil === 'Du') {
+		t = [n ? `Hallo ${n},` : 'Hallo,', '', 'danke für deine Anfrage. Hiermit bestätigen wir dir gern den folgenden Termin:', '', zeit, ort ? `Ort: ${ort}` : null, '', 'Falls der Termin doch nicht passt, gib uns bitte kurz Bescheid.'];
+	} else {
+		t = [n ? `Guten Tag ${n},` : 'Guten Tag,', '', 'vielen Dank für Ihre Anfrage. Hiermit bestätigen wir Ihnen gern den folgenden Termin:', '', zeit, ort ? `Ort: ${ort}` : null, '', 'Sollte der Termin doch nicht passen, geben Sie uns bitte kurz Bescheid.'];
+	}
+	const text = t.filter((x) => x !== null).join('\n');
+	return { text, html: zuHtml(text, config, referenz) };
+}
+
+module.exports = { MAX, VERBOTEN, sichererName, sprachConfig, ansprechpartner, abschlussTeile, bausteine, vorlageFolgerunde, ohneDoppeltenDank, vorlage, vorlageErinnerung, erinnerungBauen, huellePruefen, bearbeitbarerText, abschlussText, REFERENZ, referenzZeile, zuHtml, entwurfBauen, bearbeitungPruefen, esc, terminBestaetigung };

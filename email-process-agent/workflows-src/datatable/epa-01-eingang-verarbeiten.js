@@ -642,7 +642,7 @@ return [{ json: { vorgangs_id: vid, nachricht_html: eingang.meldungWeitereAnlieg
 	wf.kette(extrahieren, plz, pruefen, speichern, statusPruefung, lueckenFrage);
 	wf.verbinde(lueckenFrage, uebersicht, 0);
 	wf.verbinde(lueckenFrage, mGeprueft, 1);
-	wf.kette(uebersicht, rueckfrage, mGeprueft, meldenFrage);
+	wf.kette(uebersicht, rueckfrage, mGeprueft);
 	wf.verbinde(meldenFrage, nachMeldung, 0);
 	wf.verbinde(meldenFrage, informieren, 1);
 	wf.kette(informieren, nachMeldung, abschluss);
@@ -653,22 +653,29 @@ return [{ json: { vorgangs_id: vid, nachricht_html: eingang.meldungWeitereAnlieg
 	wf.kette(abschluss, abschliessen, melden);
 
 
-	// Terminanfrage vollständig: Kalender prüfen und dem Team einen Eintragen-Link schicken (nur mit Config "kalender").
-	// In der Kette (nicht parallel), damit "Ergebnis zurückgeben" immer der letzte Node ist (Rückgabe an den Aufrufer).
-	const kalFrage = wf.node('Termin im Kalender prüfen?', 'n8n-nodes-base.if', [6600, -200], {
-		conditions: bedingungen([bedingung(`={{ $('Pflichtfelder prüfen').isExecuted && $('Pflichtfelder prüfen').first().json.weg === 'bereit' && Boolean(${C}.kalender) }}`, { type: 'boolean', operation: 'true', singleValue: true })]),
+	// Terminanfrage vollständig: erst den Kalender prüfen, dann EINE Karte "Angaben vollständig" mit dem Kalender-Ergebnis
+	// und je einem Knopf pro freier Zeit (nur mit Config "kalender"; SW Kalender prüfen mit nur_ergebnis).
+	const kalFrage = wf.node('Termin im Kalender prüfen?', 'n8n-nodes-base.if', [5115, 280], {
+		conditions: bedingungen([bedingung(`={{ $json.anlass === 'bereit' && $json.stumm !== true && Boolean(${C}.kalender) }}`, { type: 'boolean', operation: 'true', singleValue: true })]),
 		options: { looseTypeValidation: true },
 	});
-	const kalPruefen = wf.aufruf('Kalender prüfen', [6820, -280], 'EPA SW Kalender prüfen', [
+	const kalPruefen = wf.aufruf('Kalender prüfen', [5115, 440], 'EPA SW Kalender prüfen', [
 		['kunde_id', 'string', `={{ ${C}.kunde_id }}`],
-		['vorgangs_id', 'string', "={{ $('Vorgang anlegen').first().json.vorgang.vorgangs_id }}"],
+		['vorgangs_id', 'string', "={{ $('Meldung: geprüft').first().json.vorgangs_id }}"],
+		['nur_ergebnis', 'boolean', '={{ true }}'],
 	], { onError: 'continueRegularOutput', alwaysOutputData: true });
-	const zurueck = wf.code('Ergebnis zurückgeben', [7040, -200], [], `
+	const kalAnhaengen = wf.code('Kalender an Karte anhängen', [5170, 360], [], `
+const m = $('Meldung: geprüft').first().json;
+const teil = String(($input.first().json || {}).karten_teil || '');
+return [{ json: { ...m, nachricht_html: teil ? m.nachricht_html + '<br><br>' + teil : m.nachricht_html } }];
+`);
+	const zurueck = wf.code('Ergebnis zurückgeben', [6380, -200], [], `
 return [{ json: $('Ergebnis melden').first().json }];
 `);
-	wf.verbinde(melden, kalFrage);
+	wf.verbinde(melden, zurueck);
+	wf.verbinde(mGeprueft, kalFrage);
 	wf.verbinde(kalFrage, kalPruefen, 0);
-	wf.verbinde(kalFrage, zurueck, 1);
-	wf.kette(kalPruefen, zurueck);
+	wf.verbinde(kalFrage, meldenFrage, 1);
+	wf.kette(kalPruefen, kalAnhaengen, meldenFrage);
 	return wf;
 };

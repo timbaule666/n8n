@@ -12,7 +12,7 @@ module.exports = function () {
 		'## EPA SW Kalender prüfen',
 		'**Zweck:** Ist eine Terminanfrage vollständig, prüft dieser Workflow im Outlook-Kalender des Postfachs, ob der Wunschtermin frei ist, und schickt dem Team eine Meldung mit Link "Termin in den Kalender eintragen" (EPA-15). Eingetragen wird erst nach dem Klick; der Kunde bekommt keine Nachricht.',
 		'**Trigger:** Aufruf durch EPA-01 und EPA-03, wenn ein Vorgang "Bereit zur Bearbeitung" ist.',
-		'**Eingaben:** kunde_id, vorgangs_id.',
+		'**Eingaben:** kunde_id, vorgangs_id, nur_ergebnis. nur_ergebnis = true (EPA-01/EPA-03): keine eigene Meldung; die Ausgabe karten_teil (Kalender-Ergebnis mit je einem Knopf pro freier Zeit) hängt der Aufrufer an seine Karte "Angaben vollständig" an, damit eine Terminanfrage nur eine Karte bekommt.',
 		'**Config:** epa_config_allgemein.kalender (aktiv, vorgangstyp, datum_feld, uhrzeit_feld, titel_feld, ort_feld, dauer_minuten, gueltig_stunden). Leer = nichts passiert.',
 		'**Datenschutz:** Aus dem Kalender werden nur Zeiten und Status gelesen, keine Betreffe oder Teilnehmer. In epa_kalender_termine stehen nur Zeiten und der Hash des Links.',
 		'**Fehler:** Kann der Kalender nicht gelesen werden, kommt eine Meldung ohne Link ("bitte selbst prüfen"). Die Mailverarbeitung wird nie gestört.',
@@ -21,6 +21,7 @@ module.exports = function () {
 	const trigger = wf.trigger('Bei Aufruf', [0, 0], [
 		['kunde_id', 'string'],
 		['vorgangs_id', 'string'],
+		['nur_ergebnis', 'boolean'],
 	]);
 	const config = wf.aufruf('Config laden', [220, 0], 'EPA SW Config laden', [
 		['kunde_id', 'string', '={{ $json.kunde_id }}'],
@@ -62,14 +63,15 @@ const p = $('Plan erstellen').first().json.plan;
 const r = $input.first().json || {};
 if (r.ok !== true) {
 	const fehler = r.meldung || (r.error && (r.error.message || r.error)) || 'keine Antwort vom Postfach';
-	return [{ json: { mit_link: false, nachricht_html: kalender.meldung({ vorgangs_id: v.vorgangs_id, plan: p, fehler: String(fehler).replace(/\\[EPA:[^\\]]*\\]\\s*/g, '').slice(0, 160) }), ergebnis: 'kalender_fehler' } }];
+	const f = String(fehler).replace(/\\[EPA:[^\\]]*\\]\\s*/g, '').slice(0, 160);
+	return [{ json: { mit_link: false, nachricht_html: kalender.meldung({ vorgangs_id: v.vorgangs_id, plan: p, fehler: f }), karten_teil: kalender.kartenTeil({ plan: p, fehler: f }), ergebnis: 'kalender_fehler' } }];
 }
 const e = kalender.bewerten(p, r.ereignisse);
 if (!e.frei) e.ausweichen = kalender.ausweichen(p, r.ereignisse, config.geschaeftszeiten);
 const termin = { vorgangs_id: v.vorgangs_id, vorschlaege: e.vorschlaege, ausweichen: e.ausweichen || [] };
 const optionen = kalender.optionen(termin);
 if (!optionen.length) {
-	return [{ json: { mit_link: false, nachricht_html: kalender.meldung({ vorgangs_id: v.vorgangs_id, plan: p, ergebnis: e }), ergebnis: 'keine_freie_zeit' } }];
+	return [{ json: { mit_link: false, nachricht_html: kalender.meldung({ vorgangs_id: v.vorgangs_id, plan: p, ergebnis: e }), karten_teil: kalender.kartenTeil({ plan: p, ergebnis: e, optionen: [] }), ergebnis: 'keine_freie_zeit' } }];
 }
 const t = freigabe.tokenErzeugen(crypto);
 const gueltig = Number(config.kalender.gueltig_stunden) || 72;
@@ -79,6 +81,7 @@ const ablaufText = new Date(ablauf).toLocaleString('de-DE', { timeZone: p.zone, 
 return [{ json: {
 	mit_link: true,
 	nachricht_html: kalender.meldung({ vorgangs_id: v.vorgangs_id, plan: p, ergebnis: e, link, ablaufText }),
+	karten_teil: kalender.kartenTeil({ plan: p, ergebnis: e, link, ablaufText, optionen }),
 	ergebnis: e.frei ? 'frei' : 'belegt',
 	zeile: {
 		termin_id: 'K-' + crypto.randomUUID(),
@@ -110,9 +113,15 @@ return [{ json: $input.first().json.zeile }];
 		['nachricht_html', 'string', "={{ $('Bewerten').first().json.nachricht_html }}"],
 		['anlass', 'string', "={{ 'kalender_' + $('Bewerten').first().json.ergebnis }}"],
 	], { onError: 'continueRegularOutput', alwaysOutputData: true });
+	// nur_ergebnis: keine eigene Meldung, der Aufrufer hängt karten_teil an seine Karte "Angaben vollständig" an.
+	const selbst = wf.node('Selbst melden?', 'n8n-nodes-base.if', [2090, -80], {
+		conditions: bedingungen([bedingung("={{ $('Bei Aufruf').first().json.nur_ergebnis === true }}", { type: 'boolean', operation: 'false', singleValue: true })]),
+		options: { looseTypeValidation: true },
+	});
 	const ergebnis = wf.code('Ergebnis melden', [2420, -80], [], `
 const b = $('Bewerten').first().json;
-return [{ json: { geprueft: true, ergebnis: b.ergebnis, link: b.mit_link === true, benachrichtigt: $input.first().json.gesendet === true } }];
+const gesendet = $('Team informieren').isExecuted && ($('Team informieren').first().json || {}).gesendet === true;
+return [{ json: { geprueft: true, ergebnis: b.ergebnis, link: b.mit_link === true, benachrichtigt: gesendet, karten_teil: b.karten_teil || '' } }];
 `);
 	const nichts = wf.code('Ergebnis: nicht geprüft', [1100, 120], [], `
 return [{ json: { geprueft: false, grund: $input.first().json.grund } }];
@@ -123,7 +132,10 @@ return [{ json: { geprueft: false, grund: $input.first().json.grund } }];
 	wf.verbinde(weiter, nichts, 1);
 	wf.kette(lesen, bewerten, linkFrage);
 	wf.verbinde(linkFrage, zeile, 0);
-	wf.verbinde(linkFrage, informieren, 1);
-	wf.kette(zeile, speichern, informieren, ergebnis);
+	wf.verbinde(linkFrage, selbst, 1);
+	wf.kette(zeile, speichern, selbst);
+	wf.verbinde(selbst, informieren, 0);
+	wf.verbinde(selbst, ergebnis, 1);
+	wf.kette(informieren, ergebnis);
 	return wf;
 };
