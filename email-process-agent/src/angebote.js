@@ -219,10 +219,12 @@ function karteHtml({ zeile, zone, tage, nr, anzahl, entwurf_link, entwurf_ok }) 
 
 /**
  * Teams-Karte der IPS Angebotsüberwachung (Einzel-Workflow) als Adaptive Card, Aufbau nach Tims Vorgabe:
- * „Angebot unbeantwortet“ rot, „Follow Up bereit zum Verschicken“ etwas größer, dann Versand, Empfänger, Hinweis, Knopf.
- * Tage = tatsächlich vergangene Tage seit dem Versand (gerundet, mindestens 1).
+ * Titel „Angebot unbeantwortet - Follow Up bereit zum Verschicken“ in Grün, dann Versand, Empfänger, Hinweis.
+ * Knöpfe direkt zum Entwurf: Outlook-App (Handy, ms-outlook-Link) und Outlook am PC (Deeplink von Outlook im Web,
+ * öffnet im neuen Outlook bzw. der installierten Outlook-App, sonst im Browser). Beide Linkformate sind von
+ * Microsoft nicht offiziell dokumentiert. Tage = tatsächlich vergangene Tage seit dem Versand (gerundet, mindestens 1).
  */
-function followUpKarte({ zeile, zone, jetzt, entwurf_link }) {
+function followUpKarte({ zeile, zone, jetzt, entwurf_id }) {
 	const z = zeile || {};
 	const tz = zone || 'Europe/Berlin';
 	const e = empfaengerLesen(z);
@@ -232,6 +234,7 @@ function followUpKarte({ zeile, zone, jetzt, entwurf_link }) {
 	const datum = ok ? new Intl.DateTimeFormat('de-DE', { timeZone: tz, day: '2-digit', month: '2-digit', year: 'numeric' }).format(g) : '–';
 	const uhr = ok ? new Intl.DateTimeFormat('de-DE', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(g) : '–';
 	const tage = ok ? Math.max(1, Math.round((new Date(jetzt || Date.now()).getTime() - g.getTime()) / TAG_MS)) : 1;
+	const titel = 'Angebot unbeantwortet - Follow Up bereit zum Verschicken';
 	const zeilen = [
 		`Das Angebot wurde am ${datum} um ${uhr} Uhr verschickt und ist seit ${tage} Tag${tage === 1 ? '' : 'en'} unbeantwortet.`,
 		`Empfänger: ${wer || '–'}`,
@@ -242,14 +245,19 @@ function followUpKarte({ zeile, zone, jetzt, entwurf_link }) {
 		$schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
 		version: '1.4',
 		body: [
-			{ type: 'TextBlock', text: 'Angebot unbeantwortet', weight: 'bolder', size: 'medium', color: 'attention', wrap: true },
-			{ type: 'TextBlock', text: 'Follow Up bereit zum Verschicken', size: 'medium', spacing: 'None', wrap: true },
+			{ type: 'TextBlock', text: titel, weight: 'bolder', size: 'medium', color: 'good', wrap: true },
 			...zeilen.map((t) => ({ type: 'TextBlock', text: t, wrap: true, spacing: 'Medium' })),
 		],
 	};
-	const link = text(entwurf_link);
-	if (/^https:\/\//.test(link)) karte.actions = [{ type: 'Action.OpenUrl', title: 'Entwurf in Outlook öffnen', url: link, style: 'positive' }];
-	const html = ['<b>Angebot unbeantwortet</b>', 'Follow Up bereit zum Verschicken', '', ...zeilen.map(esc)].join('<br>') + (karte.actions ? `<br><a href="${esc(link)}">Entwurf in Outlook öffnen</a>` : '');
+	const id = text(entwurf_id);
+	if (/^[A-Za-z0-9+/=_-]{20,400}$/.test(id)) {
+		const enc = encodeURIComponent(id);
+		karte.actions = [
+			{ type: 'Action.OpenUrl', title: 'In Outlook-App öffnen (Handy)', url: `ms-outlook://emails/message/open?restID=${enc}`, style: 'positive' },
+			{ type: 'Action.OpenUrl', title: 'In Outlook öffnen (PC)', url: `https://outlook.office.com/mail/deeplink/read/${enc}?ItemID=${enc}&exvsurl=1` },
+		];
+	}
+	const html = [`<b>${esc(titel)}</b>`, '', ...zeilen.map(esc)].join('<br>');
 	return { karte, html };
 }
 

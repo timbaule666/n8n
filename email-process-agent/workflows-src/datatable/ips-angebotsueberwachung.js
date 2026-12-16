@@ -252,7 +252,7 @@ return [{ json: { html: t.html, an: an.length ? an : cc, cc: an.length ? cc : []
 const c = ${S};
 const z = $('Angebot lesen').first().json;
 const d = $input.first().json || {};
-const k = angebote.followUpKarte({ zeile: z, zone: c.zeitzone, jetzt: $('Einstellungen').first().json.jetzt, entwurf_link: d.webLink });
+const k = angebote.followUpKarte({ zeile: z, zone: c.zeitzone, jetzt: $('Einstellungen').first().json.jetzt, entwurf_id: d.id });
 const payload = { body: { contentType: 'html', content: '<attachment id="karte1"></attachment>' }, attachments: [{ id: 'karte1', contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: JSON.stringify(k.karte) }] };
 return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payload, entwurf_id: d.id || '' } }];
 `);
