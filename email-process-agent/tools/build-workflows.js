@@ -43,6 +43,10 @@ const M2 = [
 	['epa-15-kalender', 'EPA-15_Kalender-Endpunkt.json'],
 	// Knopf "Erledigt" auf Karten in "Vollständige Anfragen"
 	['epa-16-erledigt', 'EPA-16_Erledigt-Endpunkt.json'],
+	// Angebote nachfassen: gesendetes Angebot merken, nach X Werktagen Nachfass-Entwurf
+	['epa-17-angebot-erfassen', 'EPA-17_Angebot_erfassen.json'],
+	['sw-angebot-nachfassen', 'EPA_SW_Angebot_nachfassen.json'],
+	['epa-18-angebote-nachfassen', 'EPA-18_Angebote_nachfassen.json'],
 	// Teams-Kanäle je Meldungsart, Log-Karte, PLZ-Verzeichnis
 	['sw-plz-nachschlagen', 'EPA_SW_PLZ_nachschlagen.json'],
 	['sw-log-karte', 'EPA_SW_Log-Karte.json'],

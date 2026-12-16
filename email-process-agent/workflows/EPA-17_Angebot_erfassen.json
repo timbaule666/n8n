@@ -1,0 +1,594 @@
+{
+  "name": "EPA-17 Angebot erfassen",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## EPA-17 Angebot erfassen\n**Zweck:** Merkt sich das erste Angebot, das ein Mitarbeiter zu einer Anfrage verschickt, damit „EPA-18 Angebote nachfassen“ nach X Werktagen ohne Antwort einen Nachfass-Entwurf anlegt.\n**Trigger:** Aufruf durch die Postfach-Kopie des Kunden für jede neu gesendete Mail (Auslöser „Neue Mail in Gesendete Elemente“). Läuft nur, wenn wirklich etwas gesendet wurde.\n**Prüfungen (src/angebote.js):** Nachfassen für den Kunden eingeschaltet (config.angebote) → Mail gehört zu einem Vorgang (gleicher Mailverlauf, conversationId) der eingestellten Vorgangsart → nicht vom Agenten selbst (Freigabe-Kennung) → an den Kunden des Vorgangs → noch kein Angebot gemerkt (nur das erste) → ist ein Angebot (feste Regeln: Wort Angebot mit Betrag in Euro oder Angebots-Anhang, Betrag mit Preiswort, Anhang „Angebot“).\n**Ergebnis:** Zeile in epa_angebote (Status offen, faellig_am = X Werktage später) und Audit-Eintrag. Sonst passiert nichts. Der Vorgang selbst wird nicht verändert.\n**Datenschutz:** Gespeichert werden nur Kennungen und Zeiten, kein Mailinhalt.",
+        "width": 820,
+        "height": 340,
+        "color": 7
+      },
+      "id": "fc72592e-b31b-4fef-a8cf-d98a3c6de3bd",
+      "name": "Notiz Zweck",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -440
+      ]
+    },
+    {
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "postfach",
+              "type": "string"
+            },
+            {
+              "name": "mail",
+              "type": "object"
+            },
+            {
+              "name": "anhaenge",
+              "type": "array"
+            }
+          ]
+        }
+      },
+      "id": "cb6eb37f-246c-41d6-a596-6518e9e38618",
+      "name": "Bei Aufruf",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "EPA_REF:EPA SW Config laden",
+          "cachedResultName": "EPA SW Config laden"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "kunde_id": "",
+            "postfach": "={{ $json.postfach }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "kunde_id",
+              "displayName": "kunde_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "postfach",
+              "displayName": "postfach",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "b210e9d6-dab2-41ff-aeec-59bf8c96e1fa",
+      "name": "Config laden",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c92a031d-57e0-45ac-a45c-013d04f62fd0",
+              "leftValue": "={{ Boolean($('Config laden').first().json.config.angebote && $('Bei Aufruf').first().json.mail && $('Bei Aufruf').first().json.mail.conversationId) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {
+          "looseTypeValidation": true
+        }
+      },
+      "id": "d678f825-12ae-47e8-a5ef-cf3a4629bfdc",
+      "name": "Nachfassen eingeschaltet?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "epa_vorgaenge"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "conversation_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Bei Aufruf').first().json.mail.conversationId }}"
+            },
+            {
+              "keyName": "kunde_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Config laden').first().json.config.kunde_id }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "1f7fefd1-b28b-4d7d-afa7-914252c3ec1d",
+      "name": "Vorgang zum Verlauf lesen",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        -100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "epa_angebote"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "vorgangs_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.vorgangs_id || '__kein_vorgang__' }}"
+            },
+            {
+              "keyName": "kunde_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Config laden').first().json.config.kunde_id }}"
+            }
+          ]
+        },
+        "limit": 1
+      },
+      "id": "4059e7f1-234f-48d6-a034-12185c90dbf0",
+      "name": "Gemerkte Angebote lesen",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        -100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// ===== eingebettet aus src/angebote.js – nicht hier bearbeiten, sondern im Repo (npm run build) =====\nconst angebote = (() => {\nconst module = { exports: {} };\n// Angebote nachfassen. Ein Mitarbeiter schickt das Angebot als Antwort auf die Anfrage; die Postfach-Kopie meldet jede\n// neu gesendete Mail an \"EPA-17 Angebot erfassen\". Dieses Modul entscheidet, ob es das erste Angebot zu einem Vorgang\n// ist (dann wird es gemerkt), wann nachgefasst wird und ob der Kunde inzwischen geantwortet hat.\n// Es wird nie automatisch gesendet: Der Nachfass-Text ist immer ein Entwurf in Outlook (feste Vorlage, ohne KI).\n// Module fristen und entwurf werden als Parameter übergeben (im Code-Node eingebettet).\n// Die Einstellung je Kunde (config.angebote: aktiv, vorgangstyp, tage, anzahl) prüft src/configValidator.js.\n\nconst STATUS = Object.freeze({\n\tOFFEN: 'offen', // gemerkt, Nachfassen steht aus\n\tBEANTWORTET: 'beantwortet', // Kunde hat geantwortet: kein Nachfassen\n\tNACHGEFASST: 'nachgefasst', // alle Nachfass-Entwürfe angelegt\n\tBEENDET: 'beendet', // abgebrochen (Kunde/Config weg, Fehler)\n});\n\nfunction text(s) {\n\treturn String(s ?? '');\n}\n\nfunction adresse(r) {\n\treturn text(r && r.emailAddress && r.emailAddress.address).trim().toLowerCase();\n}\n\n/**\n * Ist die Mail ein Angebot? Feste Regeln, nachvollziehbar und ohne KI. Geprüft wird nur der neue Teil der Mail\n * (Graph uniqueBody, ohne zitierten Verlauf), der Betreff und die Namen der Anhänge.\n * Angebot = Wort \"Angebot\"/\"offer\" mit Betrag in Euro oder Angebots-Anhang, oder Betrag in Euro mit Preiswort\n * (netto, zzgl., pauschal …), oder ein Anhang, der \"Angebot\" heißt. Eine Rückfrage wie \"Für ein Angebot benötigen\n * wir noch …\" ohne Betrag und ohne Anhang ist kein Angebot.\n * @returns {{ angebot: boolean, gruende: string[] }}\n */\nfunction istAngebot({ betreff, inhalt, anhaenge }) {\n\tconst t = `${text(betreff)}\\n${text(inhalt)}`.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\\s+/g, ' ');\n\tconst namen = (anhaenge || []).map((a) => text(a && (a.name || a))).join(' ');\n\tconst wort = /\\b(angebot\\w*|kostenvoranschlag\\w*|offer|quotation|quote)\\b/i.test(t);\n\tconst betrag = /(\\d[\\d.,]*\\s?(€|eur\\b|euro\\b))|(€\\s?\\d)|(\\b(eur|euro)\\s?\\d)/i.test(t);\n\tconst preiswort = /\\b(netto|brutto|zzgl\\.?|zuzüglich|inkl\\.?|inklusive|mwst|ust\\.?|pauschal\\w*|preis\\w*|kosten|price|net|plus vat)\\b/i.test(t);\n\tconst anhang = /(angebot|kostenvoranschlag|offer|quot)/i.test(namen);\n\tconst gruende = [];\n\tif (wort) gruende.push('Wort Angebot');\n\tif (betrag) gruende.push('Betrag in Euro');\n\tif (preiswort) gruende.push('Preisangabe');\n\tif (anhang) gruende.push('Angebots-Anhang');\n\tconst angebot = (wort && (betrag || anhang)) || (betrag && preiswort) || anhang;\n\treturn { angebot, gruende };\n}\n\n/** Mail stammt vom Agenten selbst (Rückfrage, Erinnerung, Terminbestätigung): trägt die Freigabe-Kennung. */\nfunction istAgentenMail(mail, propId) {\n\tconst props = (mail && mail.singleValueExtendedProperties) || [];\n\treturn props.some((p) => p && String(p.id || '').toLowerCase() === String(propId || '').toLowerCase() && text(p.value).trim() !== '');\n}\n\n/** N Geschäftstage nach `start` (gleiche Uhrzeit, innerhalb der Geschäftszeit des Kunden). */\nfunction faelligAm(start, tage, cfg, fristen) {\n\tconst z = fristen.zeitConfig(cfg);\n\tconst stundenProTag = (z.bis.hour * 60 + z.bis.minute - z.von.hour * 60 - z.von.minute) / 60;\n\treturn new Date(fristen.berechneFrist(start, tage * stundenProTag, { ...cfg, frist_nur_geschaeftszeit: true })).toISOString();\n}\n\n/**\n * Soll die gesendete Mail als Angebot gemerkt werden?\n * @param p.angebote   config.angebote (oder null)\n * @param p.vorgang    Vorgang aus epa_vorgaenge mit derselben conversation_id (oder null)\n * @param p.mail       Graph-Mail (toRecipients, ccRecipients, uniqueBody, subject, sentDateTime, internetMessageId, singleValueExtendedProperties)\n * @param p.anhaenge   Liste der Anhänge (name)\n * @param p.vorhandene schon gemerkte Angebote zu diesem Vorgang\n * @returns {{ erfassen: boolean, grund: string, gruende?: string[] }}\n */\nfunction erfassungPruefen({ angebote, vorgang, mail, anhaenge, vorhandene, propId }) {\n\tconst nein = (grund, extra = {}) => ({ erfassen: false, grund, ...extra });\n\tif (!angebote) return nein('aus');\n\tif (!mail || !mail.conversationId) return nein('keine_mail');\n\tif (mail.isDraft === true) return nein('entwurf');\n\tif (istAgentenMail(mail, propId)) return nein('vom_agenten');\n\tif (!vorgang) return nein('kein_vorgang');\n\tif (vorgang.vorgangstyp !== angebote.vorgangstyp) return nein('andere_art');\n\tif ((vorhandene || []).length) return nein('schon_erfasst');\n\tconst kunde = text(vorgang.absender_adresse).trim().toLowerCase();\n\tconst an = [...(mail.toRecipients || []), ...(mail.ccRecipients || [])].map(adresse);\n\tif (!kunde || !an.includes(kunde)) return nein('anderer_empfaenger');\n\tconst a = istAngebot({ betreff: mail.subject, inhalt: (mail.uniqueBody && mail.uniqueBody.content) || (mail.body && mail.body.content) || '', anhaenge });\n\tif (!a.angebot) return nein('kein_angebot', { gruende: a.gruende });\n\treturn { erfassen: true, grund: 'angebot', gruende: a.gruende };\n}\n\n/**\n * Hat der Kunde nach `seit` im Mailverlauf geantwortet? messages: Graph-Mails des Verlaufs (from, receivedDateTime, isDraft).\n * Jede eingegangene Mail, die nicht vom eigenen Postfach kommt, zählt als Antwort.\n */\nfunction antwortErhalten(messages, postfach, seit) {\n\tconst eigen = text(postfach).trim().toLowerCase();\n\tconst grenze = new Date(seit).getTime();\n\treturn (messages || []).some((m) => {\n\t\tif (!m || m.isDraft === true) return false;\n\t\tconst von = adresse(m.from);\n\t\tconst t = new Date(m.receivedDateTime).getTime();\n\t\treturn von && von !== eigen && Number.isFinite(t) && t > grenze;\n\t});\n}\n\n/** Datum für den Mailtext (\"14.12.2026\" bzw. \"14 December 2026\"). */\nfunction datumText(iso, zone, sprache) {\n\tconst d = new Date(iso);\n\tif (!Number.isFinite(d.getTime())) return '';\n\tif (sprache === 'en') return new Intl.DateTimeFormat('en-GB', { timeZone: zone, day: 'numeric', month: 'long', year: 'numeric' }).format(d);\n\treturn new Intl.DateTimeFormat('de-DE', { timeZone: zone, day: '2-digit', month: '2-digit', year: 'numeric' }).format(d);\n}\n\n/**\n * Nachfass-Text (feste Vorlage, Sie/Du/Englisch), mit Signatur und KI-Hinweis über entwurf.zuHtml.\n * @returns {{ text: string, html: string }}\n */\nfunction nachfassText({ config, name, gesendet_am, zone, referenz, nr, entwurf }) {\n\tconst n = entwurf.sichererName(name);\n\tconst z = zone || config.zeitzone || 'Europe/Berlin';\n\tconst datum = datumText(gesendet_am, z, config.sprache);\n\tconst wieder = Number(nr) > 1;\n\tlet t;\n\tif (config.sprache === 'en') {\n\t\tt = [n ? `Dear ${n},` : 'Hello,', '',\n\t\t\twieder\n\t\t\t\t? `we are following up once more on our offer${datum ? ` of ${datum}` : ''}. Is it still of interest to you, or can we help with anything?`\n\t\t\t\t: `we wanted to briefly check whether you received our offer${datum ? ` of ${datum}` : ''}. Do you have any questions, or is there anything else we can do for you?`,\n\t\t\t'', 'We look forward to hearing from you.'];\n\t} else if (config.anrede_stil === 'Du') {\n\t\tt = [n ? `Hallo ${n},` : 'Hallo,', '',\n\t\t\twieder\n\t\t\t\t? `wir melden uns noch einmal wegen unseres Angebots${datum ? ` vom ${datum}` : ''}. Ist es für dich noch interessant, oder können wir dir weiterhelfen?`\n\t\t\t\t: `wir wollten kurz nachfragen, ob du unser Angebot${datum ? ` vom ${datum}` : ''} erhalten hast. Hast du noch Fragen dazu, oder können wir noch etwas für dich tun?`,\n\t\t\t'', 'Wir freuen uns auf deine Rückmeldung.'];\n\t} else {\n\t\tt = [n ? `Guten Tag ${n},` : 'Guten Tag,', '',\n\t\t\twieder\n\t\t\t\t? `wir melden uns noch einmal wegen unseres Angebots${datum ? ` vom ${datum}` : ''}. Ist es für Sie noch interessant, oder können wir Ihnen weiterhelfen?`\n\t\t\t\t: `wir wollten kurz nachfragen, ob Sie unser Angebot${datum ? ` vom ${datum}` : ''} erhalten haben. Haben Sie noch Fragen dazu, oder können wir noch etwas für Sie tun?`,\n\t\t\t'', 'Wir freuen uns auf Ihre Rückmeldung.'];\n\t}\n\tconst txt = t.join('\\n');\n\treturn { text: txt, html: entwurf.zuHtml(txt, config, referenz) };\n}\n\nfunction esc(s) {\n\treturn text(s).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n}\n\n/** Teams-Meldung zum angelegten Nachfass-Entwurf (Kanal \"2 Rückfragen\", Anlass angebot_nachfassen). */\nfunction karteHtml({ vorgang, gesendet_am, zone, tage, nr, anzahl, entwurf_link, entwurf_ok }) {\n\tconst v = vorgang || {};\n\tconst wer = v.absender_name ? `${esc(v.absender_name)} &lt;${esc(v.absender_adresse)}&gt;` : esc(v.absender_adresse);\n\tconst datum = datumText(gesendet_am, zone || 'Europe/Berlin', 'de');\n\tconst teile = [\n\t\t'<b>Angebot unbeantwortet – Nachfassen</b>',\n\t\t'',\n\t\t`Vorgangsnummer: <b>${esc(v.vorgangs_id)}</b>`,\n\t\t`Kunde: ${wer}`,\n\t\tv.betreff ? `<b>Betreff: ${esc(v.betreff)}</b>` : null,\n\t\t`Angebot verschickt am ${esc(datum)} – seit ${Number(tage)} Werktag${Number(tage) === 1 ? '' : 'en'} keine Antwort.${Number(anzahl) > 1 ? ` (Nachfassen ${Number(nr)} von ${Number(anzahl)})` : ''}`,\n\t\t'',\n\t\tentwurf_ok\n\t\t\t? 'Ein Nachfass-Entwurf liegt in Outlook im Mailverlauf (Ordner „Entwürfe“). Bitte prüfen und selbst senden – ohne Senden geht nichts an den Kunden.'\n\t\t\t: '⚠️ Der Nachfass-Entwurf konnte nicht angelegt werden. Bitte selbst beim Kunden nachfragen.',\n\t];\n\tlet html = teile.filter((x) => x !== null).join('<br>');\n\tif (entwurf_ok && /^https:\\/\\//.test(text(entwurf_link))) html += `<br><br><a href=\"${esc(entwurf_link)}\">Entwurf in Outlook öffnen</a>`;\n\treturn html;\n}\n\n/** Zeile für epa_angebote beim Erfassen. */\nfunction neueZeile({ kunde_id, vorgang, mail, angebote, cfg, fristen, angebot_id }) {\n\tconst gesendet = new Date(mail.sentDateTime || mail.receivedDateTime || Date.now()).toISOString();\n\treturn {\n\t\tangebot_id,\n\t\tkunde_id,\n\t\tvorgangs_id: vorgang.vorgangs_id,\n\t\tconversation_id: mail.conversationId,\n\t\tangebot_message_id: mail.internetMessageId || '',\n\t\tgesendet_am: gesendet,\n\t\tfaellig_am: faelligAm(gesendet, angebote.tage, cfg, fristen),\n\t\tnachfass_nr: 0,\n\t\tstatus: STATUS.OFFEN,\n\t\tentwurf_id: '',\n\t\tgrund: '',\n\t};\n}\n\n/**\n * Was passiert mit einem fälligen Angebot? (SW Angebot nachfassen)\n * @returns {{ weg: 'beantwortet'|'nachfassen'|'beenden'|'warten', grund: string }}\n */\nfunction entscheiden({ zeile, angebote, vorgang, jetzt, im_dienst, beantwortet }) {\n\tif (!zeile || zeile.status !== STATUS.OFFEN) return { weg: 'beenden', grund: 'nicht_offen' };\n\tif (!angebote) return { weg: 'beenden', grund: 'aus' };\n\tif (!vorgang) return { weg: 'beenden', grund: 'kein_vorgang' };\n\tif (beantwortet) return { weg: 'beantwortet', grund: 'antwort' };\n\tif (new Date(zeile.faellig_am).getTime() > new Date(jetzt).getTime()) return { weg: 'warten', grund: 'nicht_faellig' };\n\tif (!im_dienst) return { weg: 'warten', grund: 'ausser_geschaeftszeit' };\n\treturn { weg: 'nachfassen', grund: 'faellig' };\n}\n\n/** Änderung an der Zeile nach dem Nachfassen. Weitere Runde nur, solange anzahl nicht erreicht ist. */\nfunction nachNachfassen({ zeile, angebote, cfg, fristen, jetzt, entwurf_id, aufbewahrung_tage }) {\n\tconst nr = Number(zeile.nachfass_nr || 0) + 1;\n\tconst weiter = nr < angebote.anzahl;\n\tconst z = { nachfass_nr: nr, entwurf_id: entwurf_id || '', status: weiter ? STATUS.OFFEN : STATUS.NACHGEFASST };\n\tif (weiter) z.faellig_am = faelligAm(jetzt, angebote.tage, cfg, fristen);\n\telse Object.assign(z, abschluss(jetzt, aufbewahrung_tage));\n\treturn z;\n}\n\n/** Abschlussfelder: erledigt_am und loeschen_ab (nach der Aufbewahrungsfrist des Kunden, sonst 30 Tage). */\nfunction abschluss(jetzt, aufbewahrung_tage) {\n\tconst tage = Number.isFinite(Number(aufbewahrung_tage)) && Number(aufbewahrung_tage) > 0 ? Number(aufbewahrung_tage) : 30;\n\tconst j = new Date(jetzt);\n\treturn { erledigt_am: j.toISOString(), loeschen_ab: new Date(j.getTime() + tage * 86400000).toISOString() };\n}\n\nmodule.exports = { STATUS, istAngebot, istAgentenMail, faelligAm, erfassungPruefen, antwortErhalten, datumText, nachfassText, karteHtml, neueZeile, entscheiden, nachNachfassen, abschluss };\nreturn module.exports;\n})();\n// ===== Ende src/angebote.js =====\n// ===== eingebettet aus src/fristen.js – nicht hier bearbeiten, sondern im Repo (npm run build) =====\nconst fristen = (() => {\nconst module = { exports: {} };\n// Fristberechnung mit Zeitzone, Geschäftszeiten und Feiertagen (Masterprompt 3 und Phase C4/E).\n// Nutzt Luxon. In n8n ist Luxon als globales `DateTime` verfügbar, lokal (Tests) über require.\n\nfunction luxon() {\n\t// eslint-disable-next-line no-undef\n\tif (typeof DateTime !== 'undefined' && DateTime && typeof DateTime.fromISO === 'function') return DateTime;\n\treturn require('luxon').DateTime;\n}\n\nconst BUNDESLAENDER = ['BW', 'BY', 'BE', 'BB', 'HB', 'HH', 'HE', 'MV', 'NI', 'NW', 'RP', 'SL', 'SN', 'ST', 'SH', 'TH'];\n\nfunction ostersonntag(jahr) {\n\t// Anonymer gregorianischer Algorithmus (Meeus/Jones/Butcher)\n\tconst a = jahr % 19;\n\tconst b = Math.floor(jahr / 100);\n\tconst c = jahr % 100;\n\tconst d = Math.floor(b / 4);\n\tconst e = b % 4;\n\tconst f = Math.floor((b + 8) / 25);\n\tconst g = Math.floor((b - f + 1) / 3);\n\tconst h = (19 * a + b - d - g + 15) % 30;\n\tconst i = Math.floor(c / 4);\n\tconst k = c % 4;\n\tconst l = (32 + 2 * e + 2 * i - h - k) % 7;\n\tconst m = Math.floor((a + 11 * h + 22 * l) / 451);\n\tconst monat = Math.floor((h + l - 7 * m + 114) / 31);\n\tconst tag = ((h + l - 7 * m + 114) % 31) + 1;\n\treturn { monat, tag };\n}\n\nfunction iso(jahr, monat, tag) {\n\treturn `${jahr}-${String(monat).padStart(2, '0')}-${String(tag).padStart(2, '0')}`;\n}\n\n/**\n * Gesetzliche Feiertage für ein Jahr und Bundesland als Map ISO-Datum -> Name.\n * Nicht enthalten: rein kommunale bzw. teilregionale Feiertage (z. B. Augsburger Friedensfest,\n * Mariä Himmelfahrt in Teilen Bayerns) und einmalige Sonderfeiertage. Diese über\n * `zusaetzliche` (Config) ergänzen.\n */\nfunction feiertage(jahr, region, zusaetzliche = []) {\n\tconst DT = luxon();\n\tconst r = String(region || '').toUpperCase();\n\tif (r && !BUNDESLAENDER.includes(r)) throw new Error(`Unbekannte Feiertagsregion \"${region}\"`);\n\tconst o = ostersonntag(jahr);\n\tconst ostern = DT.fromObject({ year: jahr, month: o.monat, day: o.tag }, { zone: 'UTC' });\n\tconst rel = (tage) => ostern.plus({ days: tage }).toISODate();\n\tconst liste = {\n\t\t[iso(jahr, 1, 1)]: 'Neujahr',\n\t\t[rel(-2)]: 'Karfreitag',\n\t\t[rel(1)]: 'Ostermontag',\n\t\t[iso(jahr, 5, 1)]: 'Tag der Arbeit',\n\t\t[rel(39)]: 'Christi Himmelfahrt',\n\t\t[rel(50)]: 'Pfingstmontag',\n\t\t[iso(jahr, 10, 3)]: 'Tag der Deutschen Einheit',\n\t\t[iso(jahr, 12, 25)]: '1. Weihnachtstag',\n\t\t[iso(jahr, 12, 26)]: '2. Weihnachtstag',\n\t};\n\tconst regional = (laender, datum, name) => {\n\t\tif (laender.includes(r)) liste[datum] = name;\n\t};\n\tregional(['BW', 'BY', 'ST'], iso(jahr, 1, 6), 'Heilige Drei Könige');\n\tif (jahr >= 2019) regional(['BE'], iso(jahr, 3, 8), 'Internationaler Frauentag');\n\tif (jahr >= 2023) regional(['MV'], iso(jahr, 3, 8), 'Internationaler Frauentag');\n\tregional(['BW', 'BY', 'HE', 'NW', 'RP', 'SL'], rel(60), 'Fronleichnam');\n\tregional(['SL'], iso(jahr, 8, 15), 'Mariä Himmelfahrt');\n\tif (jahr >= 2019) regional(['TH'], iso(jahr, 9, 20), 'Weltkindertag');\n\tconst reformation = jahr >= 2018 ? ['BB', 'MV', 'SN', 'ST', 'TH', 'HB', 'HH', 'NI', 'SH'] : ['BB', 'MV', 'SN', 'ST', 'TH'];\n\tregional(reformation, iso(jahr, 10, 31), 'Reformationstag');\n\tregional(['BW', 'BY', 'NW', 'RP', 'SL'], iso(jahr, 11, 1), 'Allerheiligen');\n\tif (r === 'SN') {\n\t\t// Mittwoch vor dem 23. November\n\t\tlet d = DT.fromObject({ year: jahr, month: 11, day: 22 }, { zone: 'UTC' });\n\t\twhile (d.weekday !== 3) d = d.minus({ days: 1 });\n\t\tliste[d.toISODate()] = 'Buß- und Bettag';\n\t}\n\tfor (const z of zusaetzliche || []) {\n\t\tif (typeof z === 'string' && z.startsWith(`${jahr}-`)) liste[z] = 'Zusätzlicher Feiertag (Config)';\n\t\telse if (z && typeof z.datum === 'string' && z.datum.startsWith(`${jahr}-`)) liste[z.datum] = z.name || 'Zusätzlicher Feiertag (Config)';\n\t}\n\treturn liste;\n}\n\nfunction parseUhrzeit(s) {\n\tconst m = /^([01]\\d|2[0-3]):([0-5]\\d)$/.exec(String(s || ''));\n\tif (!m) throw new Error(`Ungültige Uhrzeit \"${s}\" (erwartet HH:MM)`);\n\treturn { hour: Number(m[1]), minute: Number(m[2]) };\n}\n\n/**\n * Normalisiert die Zeit-Config.\n * cfg: { zeitzone, frist_nur_geschaeftszeit, geschaeftszeiten: {tage:[1..7], von:'08:00', bis:'17:00'},\n *        feiertage_region, zusaetzliche_feiertage }\n */\nfunction zeitConfig(cfg) {\n\tconst c = cfg || {};\n\tconst g = c.geschaeftszeiten || {};\n\tconst tage = Array.isArray(g.tage) && g.tage.length ? g.tage.map(Number) : [1, 2, 3, 4, 5];\n\tif (tage.some((t) => !Number.isInteger(t) || t < 1 || t > 7)) throw new Error('geschaeftszeiten.tage muss Werte 1 (Mo) bis 7 (So) enthalten');\n\tconst von = parseUhrzeit(g.von || '08:00');\n\tconst bis = parseUhrzeit(g.bis || '17:00');\n\tif (bis.hour * 60 + bis.minute <= von.hour * 60 + von.minute) throw new Error('geschaeftszeiten.bis muss nach geschaeftszeiten.von liegen');\n\treturn {\n\t\tzeitzone: c.zeitzone || 'Europe/Berlin',\n\t\tnurGeschaeftszeit: c.frist_nur_geschaeftszeit === true,\n\t\ttage,\n\t\tvon,\n\t\tbis,\n\t\tregion: c.feiertage_region || null,\n\t\tzusaetzliche: c.zusaetzliche_feiertage || [],\n\t};\n}\n\nfunction zuDateTime(wert, zone) {\n\tconst DT = luxon();\n\tlet d;\n\tif (wert && typeof wert === 'object' && typeof wert.setZone === 'function') d = wert;\n\telse if (wert instanceof Date) d = DT.fromJSDate(wert);\n\telse d = DT.fromISO(String(wert), { setZone: true });\n\tif (!d.isValid) throw new Error(`Ungültiger Zeitpunkt \"${wert}\"`);\n\td = d.setZone(zone);\n\tif (!d.isValid) throw new Error(`Ungültige Zeitzone \"${zone}\"`);\n\treturn d;\n}\n\nfunction istArbeitstag(d, z, cache) {\n\tif (!z.tage.includes(d.weekday)) return false;\n\tif (!z.region && !z.zusaetzliche.length) return true;\n\tif (!cache[d.year]) cache[d.year] = feiertage(d.year, z.region, z.zusaetzliche);\n\treturn !cache[d.year][d.toISODate()];\n}\n\nfunction istGeschaeftszeit(zeitpunkt, cfg) {\n\tconst z = zeitConfig(cfg);\n\tconst d = zuDateTime(zeitpunkt, z.zeitzone);\n\tif (!istArbeitstag(d, z, {})) return false;\n\tconst start = d.set({ ...z.von, second: 0, millisecond: 0 });\n\tconst ende = d.set({ ...z.bis, second: 0, millisecond: 0 });\n\treturn d >= start && d < ende;\n}\n\n/**\n * Berechnet eine Frist ab `start` um `stunden`.\n * Ohne Geschäftszeit-Modus: absolute Stunden. Mit: nur Minuten innerhalb der Geschäftszeiten zählen.\n * @returns {string} ISO-Zeitstempel in der konfigurierten Zeitzone\n */\nfunction berechneFrist(start, stunden, cfg) {\n\tconst z = zeitConfig(cfg);\n\tconst h = Number(stunden);\n\tif (!Number.isFinite(h) || h < 0) throw new Error(`Ungültige Fristdauer \"${stunden}\"`);\n\tlet t = zuDateTime(start, z.zeitzone);\n\tif (!z.nurGeschaeftszeit) return t.plus({ minutes: Math.round(h * 60) }).toISO();\n\n\tlet rest = Math.round(h * 60);\n\tconst cache = {};\n\tfor (let schutz = 0; schutz < 3700; schutz++) {\n\t\tconst tagStart = t.set({ ...z.von, second: 0, millisecond: 0 });\n\t\tconst tagEnde = t.set({ ...z.bis, second: 0, millisecond: 0 });\n\t\tif (!istArbeitstag(t, z, cache) || t >= tagEnde) {\n\t\t\tt = t.plus({ days: 1 }).set({ ...z.von, second: 0, millisecond: 0 });\n\t\t\tcontinue;\n\t\t}\n\t\tif (t < tagStart) t = tagStart;\n\t\tconst verfuegbar = tagEnde.diff(t, 'minutes').minutes;\n\t\tif (rest <= verfuegbar) return t.plus({ minutes: rest }).toISO();\n\t\trest -= verfuegbar;\n\t\tt = t.plus({ days: 1 }).set({ ...z.von, second: 0, millisecond: 0 });\n\t}\n\tthrow new Error('Frist konnte nicht berechnet werden (keine Arbeitstage gefunden)');\n}\n\n/**\n * Tagesbericht (EPA-13): fällig am Geschäftstag `vorlaufMinuten` vor Ende der Geschäftszeit.\n * EPA-13 läuft im Takt von `taktMinuten` (stündlich :50); das Fenster ist genau einen Takt lang, damit pro Tag\n * genau ein Lauf sendet: [Sendezeit − (Takt − Toleranz), Sendezeit + Toleranz).\n * @returns {{ faellig, senden_um, tag_start, vortag_start, vortag_ende }} Tagesgrenzen als UTC-ISO in der Zeitzone des Kunden;\n *   vortag_* = vorheriger Geschäftstag (null, wenn in 14 Tagen keiner)\n */\nfunction tagesberichtFaellig(zeitpunkt, cfg, { vorlaufMinuten = 10, taktMinuten = 60, toleranzMinuten = 5 } = {}) {\n\tconst z = zeitConfig(cfg);\n\tconst d = zuDateTime(zeitpunkt, z.zeitzone);\n\tconst senden = d.set({ ...z.bis, second: 0, millisecond: 0 }).minus({ minutes: vorlaufMinuten });\n\tconst ab = senden.minus({ minutes: taktMinuten - toleranzMinuten });\n\tconst bis = senden.plus({ minutes: toleranzMinuten });\n\tconst cache = {};\n\tconst heute = d.startOf('day');\n\t// Vorheriger Geschäftstag (für den Vergleich auf der Karte), höchstens 14 Tage zurück.\n\tlet vortag = null;\n\tfor (let i = 1; i <= 14 && !vortag; i++) {\n\t\tconst t = heute.minus({ days: i });\n\t\tif (istArbeitstag(t, z, cache)) vortag = t;\n\t}\n\treturn {\n\t\tfaellig: istArbeitstag(d, z, cache) && d >= ab && d < bis,\n\t\tsenden_um: senden.toISO(),\n\t\ttag_start: heute.toUTC().toISO(),\n\t\tvortag_start: vortag ? vortag.toUTC().toISO() : null,\n\t\tvortag_ende: vortag ? vortag.plus({ days: 1 }).toUTC().toISO() : null,\n\t};\n}\n\n/** true, wenn die Frist zum Zeitpunkt `jetzt` überschritten ist. */\nfunction istUeberfaellig(frist, jetzt) {\n\tif (!frist) return false;\n\tconst DT = luxon();\n\tconst f = DT.fromISO(String(frist), { setZone: true });\n\tconst n = jetzt ? DT.fromISO(String(jetzt), { setZone: true }) : DT.now();\n\tif (!f.isValid || !n.isValid) throw new Error('Ungültiger Zeitpunkt für Fristvergleich');\n\treturn f.toMillis() < n.toMillis();\n}\n\nmodule.exports = {\n\tBUNDESLAENDER,\n\tostersonntag,\n\tfeiertage,\n\tzeitConfig,\n\tistGeschaeftszeit,\n\ttagesberichtFaellig,\n\tberechneFrist,\n\tistUeberfaellig,\n};\nreturn module.exports;\n})();\n// ===== Ende src/fristen.js =====\n\n// ----- Node-Logik -----\nconst c = $('Config laden').first().json.config;\nconst e = $('Bei Aufruf').first().json;\nconst da = (n) => { const j = $(n).first().json; return j && j.id !== undefined ? j : null; };\nconst vorgang = da('Vorgang zum Verlauf lesen');\nconst vorhandene = $('Gemerkte Angebote lesen').all().map((i) => i.json).filter((z) => z && z.id !== undefined);\nconst p = angebote.erfassungPruefen({ angebote: c.angebote, vorgang, mail: e.mail, anhaenge: e.anhaenge || [], vorhandene, propId: \"String {00020329-0000-0000-C000-000000000046} Name EPA-Freigabe-ID\" });\nif (!p.erfassen) return [{ json: { erfassen: false, grund: p.grund, vorgangs_id: vorgang ? vorgang.vorgangs_id : null } }];\nconst zeile = angebote.neueZeile({ kunde_id: c.kunde_id, vorgang, mail: e.mail, angebote: c.angebote, cfg: c, fristen, angebot_id: 'A-' + require('crypto').randomUUID() });\nreturn [{ json: { erfassen: true, grund: p.grund, gruende: p.gruende, zeile } }];\n"
+      },
+      "id": "4cfb6255-90e8-4e82-aa5f-34f2dee74474",
+      "name": "Prüfen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "22dfe6d4-1dc8-4a11-a440-7ca363a04af5",
+              "leftValue": "={{ $json.erfassen }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9b27bddb-5877-4b38-ab02-eaf43cdb57a7",
+      "name": "Angebot merken?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1320,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "\n// ----- Node-Logik -----\nreturn [{ json: $('Prüfen').first().json.zeile }];\n"
+      },
+      "id": "c1ea3dac-1176-43d3-adb0-a11cf682d348",
+      "name": "Angebot merken (Daten)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "epa_angebote"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "4c014ae0-4b7f-414e-adce-8e375f0e513b",
+      "name": "Angebot merken",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "EPA_REF:EPA SW Audit schreiben",
+          "cachedResultName": "EPA SW Audit schreiben"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "kunde_id": "={{ $('Prüfen').first().json.zeile.kunde_id }}",
+            "vorgangs_id": "={{ $('Prüfen').first().json.zeile.vorgangs_id }}",
+            "typ": "SYSTEM",
+            "alt": "",
+            "neu": "Angebot verschickt – Nachfassen geplant",
+            "ausloeser": "System",
+            "details": "={{ { angebot_id: $('Prüfen').first().json.zeile.angebot_id, faellig_am: $('Prüfen').first().json.zeile.faellig_am, erkannt: $('Prüfen').first().json.gruende } }}",
+            "referenz": "={{ $('Prüfen').first().json.zeile.angebot_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "kunde_id",
+              "displayName": "kunde_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "vorgangs_id",
+              "displayName": "vorgangs_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "typ",
+              "displayName": "typ",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "alt",
+              "displayName": "alt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "neu",
+              "displayName": "neu",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "ausloeser",
+              "displayName": "ausloeser",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "details",
+              "displayName": "details",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "referenz",
+              "displayName": "referenz",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "6b3b82ea-722b-4450-a86f-6d49eaadcdf5",
+      "name": "Audit schreiben",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        1980,
+        -200
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "\n// ----- Node-Logik -----\nconst z = $('Prüfen').first().json.zeile;\nreturn [{ json: { gemerkt: true, angebot_id: z.angebot_id, vorgangs_id: z.vorgangs_id, faellig_am: z.faellig_am } }];\n"
+      },
+      "id": "43e32ee1-d079-4c81-acf7-e6019d5ad4d1",
+      "name": "Ergebnis: gemerkt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "\n// ----- Node-Logik -----\nconst p = $('Prüfen').isExecuted ? $('Prüfen').first().json : { grund: 'aus' };\nreturn [{ json: { gemerkt: false, grund: p.grund, vorgangs_id: p.vorgangs_id || null } }];\n"
+      },
+      "id": "5d030d8d-fde6-4ef3-adf3-9c703986ffda",
+      "name": "Ergebnis: nicht gemerkt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Bei Aufruf": {
+      "main": [
+        [
+          {
+            "node": "Config laden",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config laden": {
+      "main": [
+        [
+          {
+            "node": "Nachfassen eingeschaltet?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nachfassen eingeschaltet?": {
+      "main": [
+        [
+          {
+            "node": "Vorgang zum Verlauf lesen",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ergebnis: nicht gemerkt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vorgang zum Verlauf lesen": {
+      "main": [
+        [
+          {
+            "node": "Gemerkte Angebote lesen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemerkte Angebote lesen": {
+      "main": [
+        [
+          {
+            "node": "Prüfen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prüfen": {
+      "main": [
+        [
+          {
+            "node": "Angebot merken?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Angebot merken?": {
+      "main": [
+        [
+          {
+            "node": "Angebot merken (Daten)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ergebnis: nicht gemerkt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Angebot merken (Daten)": {
+      "main": [
+        [
+          {
+            "node": "Angebot merken",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Angebot merken": {
+      "main": [
+        [
+          {
+            "node": "Audit schreiben",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audit schreiben": {
+      "main": [
+        [
+          {
+            "node": "Ergebnis: gemerkt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

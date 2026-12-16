@@ -42,6 +42,7 @@
       "outlook_kategorien": "string",
       "vorgangsarten": "string",
       "kalender": "string",
+      "angebote": "string",
       "log_channel_id": "string",
       "kanaele": "string",
       "config_sheet": "string",
@@ -238,6 +239,21 @@
       "ablauf": "date",
       "verbraucht_am": "date",
       "teams_nachricht": "string"
+    },
+    "epa_angebote": {
+      "angebot_id": "string",
+      "kunde_id": "string",
+      "vorgangs_id": "string",
+      "conversation_id": "string",
+      "angebot_message_id": "string",
+      "gesendet_am": "date",
+      "faellig_am": "date",
+      "nachfass_nr": "number",
+      "status": "string",
+      "entwurf_id": "string",
+      "grund": "string",
+      "erledigt_am": "date",
+      "loeschen_ab": "date"
     },
     "epa_plz_de": {
       "plz": "string",

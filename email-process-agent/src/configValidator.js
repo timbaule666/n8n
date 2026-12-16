@@ -371,6 +371,8 @@ function validiereConfig(allgemein, pflichtfelder, optionen = {}) {
 	const kalRoh = parseJson(a.kalender, 'kalender', []);
 	const kalAus = kalRoh && typeof kalRoh === 'object' && !Array.isArray(kalRoh) && kalRoh.aktiv === true && !typAn(String(kalRoh.vorgangstyp || ''), bereiche);
 	config.kalender = kalAus ? null : pruefeKalender(a.kalender, Object.fromEntries(aktiveTypen.map((t) => [t, config.vorgangstypen[t]])), fehler);
+	// Angebote nachfassen (EPA-17/EPA-18): nur, wenn der Bereich des Vorgangstyps eingeschaltet ist (sonst ohne Fehler aus).
+	config.angebote = pruefeAngebote(a.angebote, Object.fromEntries(aktiveTypen.map((t) => [t, config.vorgangstypen[t]])), fehler);
 	// Teams-Kanäle je Meldungsart (SW Teams einrichten). Ungültige Einträge werden ignoriert, nie ein Stopp.
 	config.kanaele = kanaeleLesen(a.kanaele);
 	for (const liste of ['absender_allowlist', 'absender_blocklist']) {
@@ -434,6 +436,27 @@ function pruefeVorgangsarten(roh, vorgangstypen, fehler, ausgeschaltet = []) {
 }
 
 // Teams-Kanal-IDs je Meldungsart (Zuordnung in src/kanaele.js).
+/**
+ * Angebote nachfassen: { aktiv, vorgangstyp (Standard transport), tage (Werktage bis zum Nachfassen, 1–30, Standard 3),
+ * anzahl (Nachfass-Entwürfe je Angebot, 1–3, Standard 1) }. Leer oder aktiv !== true = aus. Ist der Bereich des
+ * Vorgangstyps ausgeschaltet, ist das Nachfassen ohne Fehler aus.
+ */
+function pruefeAngebote(roh, aktiveVorgangstypen, fehler) {
+	if (roh === undefined || roh === null || roh === '') return null;
+	const a = parseJson(roh, 'angebote', fehler);
+	if (!a) return null;
+	if (typeof a !== 'object' || Array.isArray(a)) {
+		fehler.push('angebote: muss ein Objekt sein');
+		return null;
+	}
+	if (a.aktiv !== true) return null;
+	const typ = String(a.vorgangstyp || 'transport');
+	if (!(aktiveVorgangstypen || {})[typ]) return null;
+	const tage = a.tage === undefined || a.tage === null || a.tage === '' ? 3 : zahl(a.tage, 'angebote.tage', fehler, { min: 1, max: 30, ganz: true });
+	const anzahl = a.anzahl === undefined || a.anzahl === null || a.anzahl === '' ? 1 : zahl(a.anzahl, 'angebote.anzahl', fehler, { min: 1, max: 3, ganz: true });
+	return { aktiv: true, vorgangstyp: typ, tage, anzahl };
+}
+
 const KANAL_ARTEN = ['anfragen', 'rueckfragen', 'warten', 'ansehen', 'system', 'logs']; // wie src/kanaele.js ARTEN (test/kanaele.test.js)
 function kanaeleLesen(roh) {
 	let o = roh;

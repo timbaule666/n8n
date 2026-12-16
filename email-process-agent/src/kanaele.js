@@ -27,6 +27,8 @@ const ZUORDNUNG = Object.freeze({
 	luecken: 'rueckfragen',
 	antwort_luecken: 'rueckfragen',
 	antwort_keine_daten: 'rueckfragen',
+	// Angebot unbeantwortet: Nachfass-Entwurf liegt in Outlook, Mitarbeiter sendet selbst (EPA SW Angebot nachfassen)
+	angebot_nachfassen: 'rueckfragen',
 	// Ein Mensch muss entscheiden
 	antwort_gemeldet: 'ansehen',
 	antwort_storno: 'ansehen',

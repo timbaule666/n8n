@@ -211,7 +211,7 @@ const IDS = Object.fromEntries(kanaele.ARTEN.map((a, i) => [a, `19:kanal${i}@thr
 const SOLL_KANAL = {
 	bereit: 'anfragen', antwort_bereit: 'anfragen', kalender_frei: 'anfragen', kalender_belegt: 'anfragen', kalender_keine_freie_zeit: 'anfragen',
 	rueckfrage_verschickt: 'warten',
-	freigabe: 'rueckfragen', luecken: 'rueckfragen', antwort_luecken: 'rueckfragen', antwort_keine_daten: 'rueckfragen',
+	freigabe: 'rueckfragen', angebot_nachfassen: 'rueckfragen', luecken: 'rueckfragen', antwort_luecken: 'rueckfragen', antwort_keine_daten: 'rueckfragen',
 	antwort_gemeldet: 'ansehen', antwort_storno: 'ansehen', antwort_zusatzinfo: 'ansehen', antwort_manipulation: 'ansehen', manipulation: 'ansehen',
 	systemwarnung_manipulation: 'ansehen', zuordnung_unklar: 'ansehen', klassifizierung_unklar: 'ansehen', weiteres_anliegen: 'ansehen', extraktion_fehlgeschlagen: 'ansehen',
 	max_runden: 'ansehen', keine_reaktion: 'ansehen', nicht_zugestellt: 'ansehen', keine_anfrage_storno: 'ansehen', keine_anfrage_reklamation: 'ansehen',

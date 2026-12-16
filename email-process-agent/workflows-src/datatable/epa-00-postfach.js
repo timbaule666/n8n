@@ -10,7 +10,7 @@ const MAIL_FELDER = [
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 // Eigene Mail-Eigenschaft (Extended Property, PS_PUBLIC_STRINGS) zur Wiedererkennung gesendeter Rückfragen.
 const PROP_FREIGABE = 'String {00020329-0000-0000-C000-000000000046} Name EPA-Freigabe-ID';
-const AKTIONEN = ['eingang', 'entwurf_anlegen', 'entwurf_aktualisieren', 'entwurf_senden', 'verbindung_pruefen', 'entwurf_loeschen', 'kategorien_setzen', 'zustelltest_senden', 'versand_pruefen', 'teams_kanal', 'teams_chat', 'kalender_pruefen', 'kalender_eintragen', 'teams_kanal_aendern', 'teams_kanal_loeschen', 'teams_kanal_lesen'];
+const AKTIONEN = ['eingang', 'entwurf_anlegen', 'entwurf_aktualisieren', 'entwurf_senden', 'verbindung_pruefen', 'entwurf_loeschen', 'kategorien_setzen', 'zustelltest_senden', 'versand_pruefen', 'teams_kanal', 'teams_chat', 'kalender_pruefen', 'kalender_eintragen', 'teams_kanal_aendern', 'teams_kanal_loeschen', 'teams_kanal_lesen', 'gesendet', 'verlauf_pruefen'];
 const E = "$('Bei Einzelaufruf').first().json";
 const P = `{{ encodeURIComponent(${E}.postfach) }}`;
 
@@ -62,7 +62,7 @@ module.exports = function () {
 		'**Zweck:** Holt neue Mails aus dem Posteingang (Polling, Bauplan 5.1), lädt Header und Anhänge über Microsoft Graph, liest PDF-Text und bereitet Bilder für die KI auf und übergibt alles an "EPA-01 Eingang verarbeiten". Aussortierte Mails (Newsletter, Auto-Replies, Blockliste) werden danach in den Archivordner verschoben, nie gelöscht.',
 		'**Trigger:** Microsoft Outlook Trigger (jede Minute, nur Posteingang). Jede Mail wird als eigene Ausführung dieses Workflows verarbeitet (Aufruf von sich selbst), damit ein Fehler nur diese eine Mail betrifft.',
 		'**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. "EPA-00 Postfach anfragen@kunde.de"). 2) Im Node "Postfach festlegen" die Adresse eintragen (muss in epa_config_allgemein.postfach stehen). 3) Outlook-Credential (Microsoft Outlook OAuth2, bei Shared Mailbox mit "Use Shared Mailbox") im Trigger und in allen Graph-Nodes zuweisen. 4) Archivordner (Config: archivordner) als Ordner auf oberster Ebene im Postfach anlegen. 5) Veröffentlichen.',
-		'**Postfach-Aktionen (für EPA-02/EPA-07):** entwurf_anlegen (Antwort im Thread; Vorgangs-ID nur mit betreff_mit_id im Betreff, sonst im Mailtext; Freigabe-ID als Extended Property), entwurf_aktualisieren, entwurf_senden (prüft vorher, ob der Entwurf noch existiert; sonst Suche in Gesendete Elemente: kein Doppelversand). Ab M6: verbindung_pruefen (Watchdog: Posteingang lesbar?) und entwurf_loeschen (Löschjob: nur ersetzte Entwürfe mit passender Freigabe-Kennung). kategorien_setzen: Outlook-Kategorie (z. B. "AI Geprüft") an den Kundenmails eines Vorgangs setzen oder entfernen; legt die Kategorie mit Farbe an, wenn die Berechtigung reicht. Fehler hier stören die Verarbeitung nie. zustelltest_senden (EPA-11): Kontrollmail mit Zustelltest-Betreff an das Prüfpostfach. versand_pruefen (EPA-04): Liegt der Entwurf einer offenen Freigabe schon in "Gesendete Elemente" (direkt in Outlook gesendet)? Teams des Kunden (eigenes Teams-Credential in dieser Kopie): teams_kanal (Meldung in den Kanal team_id/channel_id; liefert nachricht_id), teams_kanal_aendern (gesendete Kanal-Karte graph_id durch die Karte im Marker ersetzen, z. B. Freigabe abgelehnt), teams_kanal_loeschen (Kanal-Karte graph_id entfernen, z. B. Rückfrage verschickt), teams_kanal_lesen (letzte 50 Kanalnachrichten, zum Aufräumen doppelter Freigabe-Karten), teams_chat (Freigabe-Link im 1:1-Chat an empfaenger); kalender_pruefen (belegte Zeiten im Kalender des Postfachs, daten = { von, bis }) und kalender_eintragen (Termin anlegen, daten = Graph-Event; nur nach Klick in EPA-15); verbindung_pruefen prüft Postfach und Teams. Die ID dieser Kopie gehört in epa_config_allgemein.postfach_workflow_id.',
+		'**Postfach-Aktionen (für EPA-02/EPA-07):** entwurf_anlegen (Antwort im Thread; Vorgangs-ID nur mit betreff_mit_id im Betreff, sonst im Mailtext; Freigabe-ID als Extended Property), entwurf_aktualisieren, entwurf_senden (prüft vorher, ob der Entwurf noch existiert; sonst Suche in Gesendete Elemente: kein Doppelversand). Ab M6: verbindung_pruefen (Watchdog: Posteingang lesbar?) und entwurf_loeschen (Löschjob: nur ersetzte Entwürfe mit passender Freigabe-Kennung). kategorien_setzen: Outlook-Kategorie (z. B. "AI Geprüft") an den Kundenmails eines Vorgangs setzen oder entfernen; legt die Kategorie mit Farbe an, wenn die Berechtigung reicht. Fehler hier stören die Verarbeitung nie. zustelltest_senden (EPA-11): Kontrollmail mit Zustelltest-Betreff an das Prüfpostfach. versand_pruefen (EPA-04): Liegt der Entwurf einer offenen Freigabe schon in "Gesendete Elemente" (direkt in Outlook gesendet)? Teams des Kunden (eigenes Teams-Credential in dieser Kopie): teams_kanal (Meldung in den Kanal team_id/channel_id; liefert nachricht_id), teams_kanal_aendern (gesendete Kanal-Karte graph_id durch die Karte im Marker ersetzen, z. B. Freigabe abgelehnt), teams_kanal_loeschen (Kanal-Karte graph_id entfernen, z. B. Rückfrage verschickt), teams_kanal_lesen (letzte 50 Kanalnachrichten, zum Aufräumen doppelter Freigabe-Karten), teams_chat (Freigabe-Link im 1:1-Chat an empfaenger); kalender_pruefen (belegte Zeiten im Kalender des Postfachs, daten = { von, bis }) und kalender_eintragen (Termin anlegen, daten = Graph-Event; nur nach Klick in EPA-15); verbindung_pruefen prüft Postfach und Teams. Angebote nachfassen: Jede neu gesendete Mail (Auslöser „Neue Mail in Gesendete Elemente“, Aktion gesendet) geht an EPA-17 Angebot erfassen; verlauf_pruefen (daten = conversationId) liefert die Mails des Verlaufs für EPA SW Angebot nachfassen. Die ID dieser Kopie gehört in epa_config_allgemein.postfach_workflow_id.',
 		'**Hinweis:** Der Trigger liefert nur die Message-ID; Header (In-Reply-To, References, Auto-Submitted, Authentication-Results) holt "Mail laden", weil der Trigger sie nicht ausgibt.',
 	].join('\n'), { breite: 900, hoehe: 380 });
 
@@ -240,7 +240,7 @@ return [{ json: { id: treffer[0].id } }];
 	const entwurfMelden = wf.code('Entwurf melden', [1320, 700], [], `
 const d = $input.first().json;
 const an = (d.toRecipients || []).map((r) => r.emailAddress && r.emailAddress.address).filter(Boolean);
-return [{ json: { entwurf_id: d.id, betreff: d.subject || '', empfaenger: an.join(', '), internet_message_id: d.internetMessageId || null } }];
+return [{ json: { entwurf_id: d.id, betreff: d.subject || '', empfaenger: an.join(', '), internet_message_id: d.internetMessageId || null, web_link: d.webLink || null } }];
 `);
 
 	// ---------------------------------------------------------------- Aktion: Entwurf aktualisieren (Freigabe mit Bearbeitung)
@@ -527,6 +527,65 @@ const r = $input.all().map((i) => Number(i.json.statusCode));
 return [{ json: { geaendert: r.filter((s) => s === 200).length, fehler: r.filter((s) => s !== 200).length, kategorie_lesbar: $('Kategorie anlegen?').first().json.lesbar } }];
 `);
 
+	// ---------------------------------------------------------------- Angebote nachfassen: gesendete Mails melden
+	// Jede neu gesendete Mail geht an EPA-17. Dort wird geprüft, ob es das erste Angebot zu einem Vorgang ist.
+	// Gelesen wird nur der neue Teil der Mail (uniqueBody), die Empfänger und die Freigabe-Kennung (Mails des Agenten).
+	const gesendetTrigger = wf.node('Neue Mail in Gesendete Elemente', 'n8n-nodes-base.microsoftOutlookTrigger', [0, -300], {
+		pollTimes: { item: [{ mode: 'everyMinute' }] },
+		authentication: 'microsoftOutlookOAuth2Api',
+		event: 'messageReceived',
+		output: 'fields',
+		fields: ['receivedDateTime'],
+		filters: { foldersToInclude: ['sentitems'], readStatus: 'both' },
+		options: {},
+	});
+	const gesendetFestlegen = wf.code('Gesendet festlegen', [220, -300], [], `
+// Adresse des überwachten Postfachs (wie im Node "Postfach festlegen").
+const POSTFACH = '<postfach@ihre-domain.de>';
+if (!/^[^@<>\\s]+@[^@<>\\s]+\\.[A-Za-z]{2,}$/.test(POSTFACH)) throw new Error('[EPA:424:KONFIGURATIONSFEHLER:-] Im Node "Gesendet festlegen" ist keine gültige Postfach-Adresse eingetragen');
+return $input.all().filter((i) => i.json.id).map((i) => ({ json: { postfach: POSTFACH.toLowerCase(), graph_id: i.json.id } }));
+`);
+	const gesendetEinzeln = wf.node('Jede gesendete Mail einzeln', 'n8n-nodes-base.executeWorkflow', [440, -300], {
+		workflowId: { __rl: true, mode: 'id', value: '={{ $workflow.id }}' },
+		workflowInputs: {
+			mappingMode: 'defineBelow',
+			value: { aktion: 'gesendet', postfach: '={{ $json.postfach }}', graph_id: '={{ $json.graph_id }}' },
+			matchingColumns: [],
+			schema: ['aktion', 'postfach', 'graph_id'].map((n) => ({ id: n, displayName: n, required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false })),
+			attemptToConvertTypes: false,
+			convertFieldsToString: false,
+		},
+		mode: 'each',
+		options: { waitForSubWorkflow: true },
+	}, { onError: 'continueRegularOutput' });
+	const gesendetLaden = graph(wf, 'Gesendete Mail laden', [440, 2600], 'GET', `=${BASIS}`, {
+		query: { $select: 'id,internetMessageId,conversationId,subject,uniqueBody,toRecipients,ccRecipients,sentDateTime,isDraft,hasAttachments', $expand: `singleValueExtendedProperties($filter=id eq '${PROP_FREIGABE}')` },
+	});
+	const gesendetAnhaenge = graph(wf, 'Gesendete Anhänge auflisten', [660, 2600], 'GET', `=${BASIS}/attachments`,
+		{ query: { $select: 'name', $top: '50' }, node: { onError: 'continueRegularOutput', alwaysOutputData: true } });
+	const angebotErfassen = wf.aufruf('Angebot erfassen', [880, 2600], 'EPA-17 Angebot erfassen', [
+		['postfach', 'string', "={{ $('Bei Einzelaufruf').first().json.postfach }}"],
+		['mail', 'object', "={{ $('Gesendete Mail laden').first().json }}"],
+		['anhaenge', 'array', "={{ ($json.value || []).map((a) => ({ name: String(a.name || '') })) }}"],
+	]);
+	// ---------------------------------------------------------------- Angebote nachfassen: Mails eines Verlaufs (Antwort des Kunden?)
+	const verlaufLesen = graph(wf, 'Verlauf lesen', [440, 2800], 'GET', `=${GRAPH}/users/${P}/messages`, {
+		query: { $filter: `=conversationId eq '{{ String(${E}.daten || '').replace(/'/g, "''") }}'`, $select: 'from,receivedDateTime,isDraft', $top: '100' },
+		node: { retryOnFail: false },
+	}, { response: { response: { fullResponse: true, neverError: true, responseFormat: 'json' } } });
+	const verlaufMelden = wf.code('Verlauf melden', [660, 2800], [], `
+const r = $input.first().json || {};
+const status = Number(r.statusCode) || null;
+const ok = status === 200 && r.body && Array.isArray(r.body.value);
+const nachrichten = ok ? r.body.value.map((m) => ({ from: m.from || null, receivedDateTime: m.receivedDateTime || null, isDraft: m.isDraft === true })) : [];
+return [{ json: { ok, status, nachrichten, meldung: ok ? '' : String((r.body && r.body.error && (r.body.error.code || r.body.error.message)) || (r.error && r.error.message) || '').slice(0, 160) } }];
+`);
+
+	wf.kette(gesendetTrigger, gesendetFestlegen, gesendetEinzeln);
+	wf.verbinde(aktion, gesendetLaden, 16);
+	wf.kette(gesendetLaden, gesendetAnhaenge, angebotErfassen);
+	wf.verbinde(aktion, verlaufLesen, 17);
+	wf.kette(verlaufLesen, verlaufMelden);
 	wf.kette(trigger, festlegen, einzeln);
 	wf.verbinde(aktion, katAuftrag, 6);
 	wf.kette(katAuftrag, masterLesen, masterPlan, masterFrage);

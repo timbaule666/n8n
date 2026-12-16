@@ -55,6 +55,7 @@ const ALLGEMEIN = {
 	outlook_kategorien: JSON.stringify({ 'Freigabe ausstehend': { name: 'AI Rückfragen', farbe: 'preset0' }, 'Warten auf Kunde': { name: 'AI Wartet', farbe: 'preset3' }, 'Bereit zur Bearbeitung': { name: 'AI Geprüft', farbe: 'preset4' }, Abgeschlossen: { name: 'AI Erledigt', farbe: 'preset7' } }),
 	vorgangsarten: '',
 	kalender: '',
+	angebote: '', // Angebote nachfassen: {"aktiv": true, "vorgangstyp": "transport", "tage": 3, "anzahl": 1}
 	log_channel_id: '',
 	kanaele: '',
 	config_sheet: '',

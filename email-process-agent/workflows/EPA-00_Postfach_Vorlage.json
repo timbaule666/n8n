@@ -3,7 +3,7 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## EPA-00 Postfach (Vorlage, je Postfach eine Kopie)\n**Zweck:** Holt neue Mails aus dem Posteingang (Polling, Bauplan 5.1), lädt Header und Anhänge über Microsoft Graph, liest PDF-Text und bereitet Bilder für die KI auf und übergibt alles an \"EPA-01 Eingang verarbeiten\". Aussortierte Mails (Newsletter, Auto-Replies, Blockliste) werden danach in den Archivordner verschoben, nie gelöscht.\n**Trigger:** Microsoft Outlook Trigger (jede Minute, nur Posteingang). Jede Mail wird als eigene Ausführung dieses Workflows verarbeitet (Aufruf von sich selbst), damit ein Fehler nur diese eine Mail betrifft.\n**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. \"EPA-00 Postfach anfragen@kunde.de\"). 2) Im Node \"Postfach festlegen\" die Adresse eintragen (muss in epa_config_allgemein.postfach stehen). 3) Outlook-Credential (Microsoft Outlook OAuth2, bei Shared Mailbox mit \"Use Shared Mailbox\") im Trigger und in allen Graph-Nodes zuweisen. 4) Archivordner (Config: archivordner) als Ordner auf oberster Ebene im Postfach anlegen. 5) Veröffentlichen.\n**Postfach-Aktionen (für EPA-02/EPA-07):** entwurf_anlegen (Antwort im Thread; Vorgangs-ID nur mit betreff_mit_id im Betreff, sonst im Mailtext; Freigabe-ID als Extended Property), entwurf_aktualisieren, entwurf_senden (prüft vorher, ob der Entwurf noch existiert; sonst Suche in Gesendete Elemente: kein Doppelversand). Ab M6: verbindung_pruefen (Watchdog: Posteingang lesbar?) und entwurf_loeschen (Löschjob: nur ersetzte Entwürfe mit passender Freigabe-Kennung). kategorien_setzen: Outlook-Kategorie (z. B. \"AI Geprüft\") an den Kundenmails eines Vorgangs setzen oder entfernen; legt die Kategorie mit Farbe an, wenn die Berechtigung reicht. Fehler hier stören die Verarbeitung nie. zustelltest_senden (EPA-11): Kontrollmail mit Zustelltest-Betreff an das Prüfpostfach. versand_pruefen (EPA-04): Liegt der Entwurf einer offenen Freigabe schon in \"Gesendete Elemente\" (direkt in Outlook gesendet)? Teams des Kunden (eigenes Teams-Credential in dieser Kopie): teams_kanal (Meldung in den Kanal team_id/channel_id; liefert nachricht_id), teams_kanal_aendern (gesendete Kanal-Karte graph_id durch die Karte im Marker ersetzen, z. B. Freigabe abgelehnt), teams_kanal_loeschen (Kanal-Karte graph_id entfernen, z. B. Rückfrage verschickt), teams_kanal_lesen (letzte 50 Kanalnachrichten, zum Aufräumen doppelter Freigabe-Karten), teams_chat (Freigabe-Link im 1:1-Chat an empfaenger); kalender_pruefen (belegte Zeiten im Kalender des Postfachs, daten = { von, bis }) und kalender_eintragen (Termin anlegen, daten = Graph-Event; nur nach Klick in EPA-15); verbindung_pruefen prüft Postfach und Teams. Die ID dieser Kopie gehört in epa_config_allgemein.postfach_workflow_id.\n**Hinweis:** Der Trigger liefert nur die Message-ID; Header (In-Reply-To, References, Auto-Submitted, Authentication-Results) holt \"Mail laden\", weil der Trigger sie nicht ausgibt.",
+        "content": "## EPA-00 Postfach (Vorlage, je Postfach eine Kopie)\n**Zweck:** Holt neue Mails aus dem Posteingang (Polling, Bauplan 5.1), lädt Header und Anhänge über Microsoft Graph, liest PDF-Text und bereitet Bilder für die KI auf und übergibt alles an \"EPA-01 Eingang verarbeiten\". Aussortierte Mails (Newsletter, Auto-Replies, Blockliste) werden danach in den Archivordner verschoben, nie gelöscht.\n**Trigger:** Microsoft Outlook Trigger (jede Minute, nur Posteingang). Jede Mail wird als eigene Ausführung dieses Workflows verarbeitet (Aufruf von sich selbst), damit ein Fehler nur diese eine Mail betrifft.\n**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. \"EPA-00 Postfach anfragen@kunde.de\"). 2) Im Node \"Postfach festlegen\" die Adresse eintragen (muss in epa_config_allgemein.postfach stehen). 3) Outlook-Credential (Microsoft Outlook OAuth2, bei Shared Mailbox mit \"Use Shared Mailbox\") im Trigger und in allen Graph-Nodes zuweisen. 4) Archivordner (Config: archivordner) als Ordner auf oberster Ebene im Postfach anlegen. 5) Veröffentlichen.\n**Postfach-Aktionen (für EPA-02/EPA-07):** entwurf_anlegen (Antwort im Thread; Vorgangs-ID nur mit betreff_mit_id im Betreff, sonst im Mailtext; Freigabe-ID als Extended Property), entwurf_aktualisieren, entwurf_senden (prüft vorher, ob der Entwurf noch existiert; sonst Suche in Gesendete Elemente: kein Doppelversand). Ab M6: verbindung_pruefen (Watchdog: Posteingang lesbar?) und entwurf_loeschen (Löschjob: nur ersetzte Entwürfe mit passender Freigabe-Kennung). kategorien_setzen: Outlook-Kategorie (z. B. \"AI Geprüft\") an den Kundenmails eines Vorgangs setzen oder entfernen; legt die Kategorie mit Farbe an, wenn die Berechtigung reicht. Fehler hier stören die Verarbeitung nie. zustelltest_senden (EPA-11): Kontrollmail mit Zustelltest-Betreff an das Prüfpostfach. versand_pruefen (EPA-04): Liegt der Entwurf einer offenen Freigabe schon in \"Gesendete Elemente\" (direkt in Outlook gesendet)? Teams des Kunden (eigenes Teams-Credential in dieser Kopie): teams_kanal (Meldung in den Kanal team_id/channel_id; liefert nachricht_id), teams_kanal_aendern (gesendete Kanal-Karte graph_id durch die Karte im Marker ersetzen, z. B. Freigabe abgelehnt), teams_kanal_loeschen (Kanal-Karte graph_id entfernen, z. B. Rückfrage verschickt), teams_kanal_lesen (letzte 50 Kanalnachrichten, zum Aufräumen doppelter Freigabe-Karten), teams_chat (Freigabe-Link im 1:1-Chat an empfaenger); kalender_pruefen (belegte Zeiten im Kalender des Postfachs, daten = { von, bis }) und kalender_eintragen (Termin anlegen, daten = Graph-Event; nur nach Klick in EPA-15); verbindung_pruefen prüft Postfach und Teams. Angebote nachfassen: Jede neu gesendete Mail (Auslöser „Neue Mail in Gesendete Elemente“, Aktion gesendet) geht an EPA-17 Angebot erfassen; verlauf_pruefen (daten = conversationId) liefert die Mails des Verlaufs für EPA SW Angebot nachfassen. Die ID dieser Kopie gehört in epa_config_allgemein.postfach_workflow_id.\n**Hinweis:** Der Trigger liefert nur die Message-ID; Header (In-Reply-To, References, Auto-Submitted, Authentication-Results) holt \"Mail laden\", weil der Trigger sie nicht ausgibt.",
         "width": 900,
         "height": 380,
         "color": 7
@@ -594,6 +594,54 @@
               },
               "renameOutput": true,
               "outputKey": "teams_kanal_lesen"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "1e63b657-758a-4b5c-a53a-afda9cbecc1f",
+                    "leftValue": "={{ $json.aktion || 'eingang' }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "gesendet"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "gesendet"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "bfdf33be-a5ff-4ff9-afb3-05662ed5bc13",
+                    "leftValue": "={{ $json.aktion || 'eingang' }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "verlauf_pruefen"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "verlauf_pruefen"
             }
           ]
         },
@@ -1105,7 +1153,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "\n// ----- Node-Logik -----\nconst d = $input.first().json;\nconst an = (d.toRecipients || []).map((r) => r.emailAddress && r.emailAddress.address).filter(Boolean);\nreturn [{ json: { entwurf_id: d.id, betreff: d.subject || '', empfaenger: an.join(', '), internet_message_id: d.internetMessageId || null } }];\n"
+        "jsCode": "\n// ----- Node-Logik -----\nconst d = $input.first().json;\nconst an = (d.toRecipients || []).map((r) => r.emailAddress && r.emailAddress.address).filter(Boolean);\nreturn [{ json: { entwurf_id: d.id, betreff: d.subject || '', empfaenger: an.join(', '), internet_message_id: d.internetMessageId || null, web_link: d.webLink || null } }];\n"
       },
       "id": "e7e15a35-0afe-49c7-aa25-e82d05aa307b",
       "name": "Entwurf melden",
@@ -2591,25 +2639,333 @@
         2420,
         1800
       ]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "authentication": "microsoftOutlookOAuth2Api",
+        "event": "messageReceived",
+        "output": "fields",
+        "fields": [
+          "receivedDateTime"
+        ],
+        "filters": {
+          "foldersToInclude": [
+            "sentitems"
+          ],
+          "readStatus": "both"
+        },
+        "options": {}
+      },
+      "id": "ea1c5969-ea1e-488f-a527-fde72115d6ba",
+      "name": "Neue Mail in Gesendete Elemente",
+      "type": "n8n-nodes-base.microsoftOutlookTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "\n// ----- Node-Logik -----\n// Adresse des überwachten Postfachs (wie im Node \"Postfach festlegen\").\nconst POSTFACH = '<postfach@ihre-domain.de>';\nif (!/^[^@<>\\s]+@[^@<>\\s]+\\.[A-Za-z]{2,}$/.test(POSTFACH)) throw new Error('[EPA:424:KONFIGURATIONSFEHLER:-] Im Node \"Gesendet festlegen\" ist keine gültige Postfach-Adresse eingetragen');\nreturn $input.all().filter((i) => i.json.id).map((i) => ({ json: { postfach: POSTFACH.toLowerCase(), graph_id: i.json.id } }));\n"
+      },
+      "id": "198c1c8f-04aa-4a70-aa4c-6ca767f6887e",
+      "name": "Gesendet festlegen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $workflow.id }}"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "aktion": "gesendet",
+            "postfach": "={{ $json.postfach }}",
+            "graph_id": "={{ $json.graph_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "aktion",
+              "displayName": "aktion",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "postfach",
+              "displayName": "postfach",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "graph_id",
+              "displayName": "graph_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "f281604c-d02a-4a12-ad14-c9ba654b15b9",
+      "name": "Jede gesendete Mail einzeln",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        440,
+        -300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://graph.microsoft.com/v1.0/users/{{ encodeURIComponent($('Bei Einzelaufruf').first().json.postfach) }}/messages/{{ encodeURIComponent($('Bei Einzelaufruf').first().json.graph_id) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "options": {},
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "$select",
+              "value": "id,internetMessageId,conversationId,subject,uniqueBody,toRecipients,ccRecipients,sentDateTime,isDraft,hasAttachments"
+            },
+            {
+              "name": "$expand",
+              "value": "singleValueExtendedProperties($filter=id eq 'String {00020329-0000-0000-C000-000000000046} Name EPA-Freigabe-ID')"
+            }
+          ]
+        }
+      },
+      "id": "fe53a2e2-4df4-4c68-a926-0e700232e826",
+      "name": "Gesendete Mail laden",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        2600
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://graph.microsoft.com/v1.0/users/{{ encodeURIComponent($('Bei Einzelaufruf').first().json.postfach) }}/messages/{{ encodeURIComponent($('Bei Einzelaufruf').first().json.graph_id) }}/attachments",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "options": {},
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "$select",
+              "value": "name"
+            },
+            {
+              "name": "$top",
+              "value": "50"
+            }
+          ]
+        }
+      },
+      "id": "086a68d0-6ac0-41c3-aa2b-51ae2cdbd2fa",
+      "name": "Gesendete Anhänge auflisten",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        2600
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "EPA_REF:EPA-17 Angebot erfassen",
+          "cachedResultName": "EPA-17 Angebot erfassen"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "postfach": "={{ $('Bei Einzelaufruf').first().json.postfach }}",
+            "mail": "={{ $('Gesendete Mail laden').first().json }}",
+            "anhaenge": "={{ ($json.value || []).map((a) => ({ name: String(a.name || '') })) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "postfach",
+              "displayName": "postfach",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "mail",
+              "displayName": "mail",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object",
+              "removed": false
+            },
+            {
+              "id": "anhaenge",
+              "displayName": "anhaenge",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "0afdcbb0-d611-45d4-a5cf-78945baa47f7",
+      "name": "Angebot erfassen",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        880,
+        2600
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://graph.microsoft.com/v1.0/users/{{ encodeURIComponent($('Bei Einzelaufruf').first().json.postfach) }}/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOutlookOAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "$filter",
+              "value": "=conversationId eq '{{ String($('Bei Einzelaufruf').first().json.daten || '').replace(/'/g, \"''\") }}'"
+            },
+            {
+              "name": "$select",
+              "value": "from,receivedDateTime,isDraft"
+            },
+            {
+              "name": "$top",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "b91e6c7c-db0f-49e0-a7bb-720f2e29a32f",
+      "name": "Verlauf lesen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        2800
+      ],
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "\n// ----- Node-Logik -----\nconst r = $input.first().json || {};\nconst status = Number(r.statusCode) || null;\nconst ok = status === 200 && r.body && Array.isArray(r.body.value);\nconst nachrichten = ok ? r.body.value.map((m) => ({ from: m.from || null, receivedDateTime: m.receivedDateTime || null, isDraft: m.isDraft === true })) : [];\nreturn [{ json: { ok, status, nachrichten, meldung: ok ? '' : String((r.body && r.body.error && (r.body.error.code || r.body.error.message)) || (r.error && r.error.message) || '').slice(0, 160) } }];\n"
+      },
+      "id": "c3e3a3be-b600-4a78-abb1-45c69ecba384",
+      "name": "Verlauf melden",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        2800
+      ]
     }
   ],
   "connections": {
-    "Neue Mail im Posteingang": {
+    "Neue Mail in Gesendete Elemente": {
       "main": [
         [
           {
-            "node": "Postfach festlegen",
+            "node": "Gesendet festlegen",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Postfach festlegen": {
+    "Gesendet festlegen": {
       "main": [
         [
           {
-            "node": "Jede Mail einzeln verarbeiten",
+            "node": "Jede gesendete Mail einzeln",
             "type": "main",
             "index": 0
           }
@@ -2726,6 +3082,75 @@
         [
           {
             "node": "Kanallesen prüfen",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gesendete Mail laden",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Verlauf lesen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gesendete Mail laden": {
+      "main": [
+        [
+          {
+            "node": "Gesendete Anhänge auflisten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gesendete Anhänge auflisten": {
+      "main": [
+        [
+          {
+            "node": "Angebot erfassen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verlauf lesen": {
+      "main": [
+        [
+          {
+            "node": "Verlauf melden",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Neue Mail im Posteingang": {
+      "main": [
+        [
+          {
+            "node": "Postfach festlegen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postfach festlegen": {
+      "main": [
+        [
+          {
+            "node": "Jede Mail einzeln verarbeiten",
             "type": "main",
             "index": 0
           }
