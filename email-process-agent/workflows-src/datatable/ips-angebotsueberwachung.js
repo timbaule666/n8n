@@ -55,8 +55,8 @@ module.exports = function () {
 		'## IPS Angebotsüberwachung (je Kunde eine Kopie)',
 		'**Zweck:** Merkt sich jedes Angebot, das aus dem Postfach an jemanden außerhalb der Firma geht (nur das erste je Mailverlauf), markiert es in Outlook mit „Angebot offen“ und legt spätestens nach X Tagen ohne Antwort einen Nachfass-Entwurf als Antwort an die Empfänger an. Dazu eine Teams-Meldung mit Link zum Entwurf. Es wird nie automatisch gesendet.',
 		'**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. „IPS Angebotsüberwachung mueller-logistik“). 2) Im Node „Einstellungen“ nur den markierten Block ausfüllen. 3) Outlook-Credential im Trigger und in allen Graph-Nodes, Teams-Credential in „Teams-Meldung senden“ wählen. 4) Veröffentlichen. Die Tabelle ips_angebote teilen sich alle Kunden (Spalte kunde_id).',
-		'**Ablauf:** Neue Mail in „Gesendete Elemente“ → je Mail ein Einzelaufruf (erfassen): Angebot? → merken + Kategorie „Angebot offen“. Stündlich → fällige Angebote → je Angebot ein Einzelaufruf (nachfassen): Antwort im Verlauf oder von einem Empfänger seit dem Angebot? → „Angebot beantwortet“; sonst Entwurf + Teams + „Angebot nachgefasst“.',
-		'**Logik:** src/angebote.js (Erkennung, Fälligkeit in Kalendertagen innerhalb der Geschäftszeiten, Nachfass-Text, Teams-Text). Mails aus dem eigenen Postfach zählen nie als Antwort.',
+		'**Ablauf:** Neue Mail in „Gesendete Elemente“ → je Mail ein Einzelaufruf (erfassen): Angebot? → merken + Kategorie „Angebot offen“. Stündlich → fällige Angebote → je Angebot ein Einzelaufruf (nachfassen): Antwort von außerhalb der Firma seit dem Angebot (keine Abwesenheitsnotiz)? → „Angebot beantwortet“; Unzustellbar-Meldung → Teams-Hinweis, kein Nachfassen; schon selbst nachgefasst → Frist ab dieser Mail; sonst Entwurf + Teams + „Angebot nachgefasst“.',
+		'**Logik:** src/angebote.js (Erkennung, Fälligkeit in Kalendertagen innerhalb der Geschäftszeiten, Nachfass-Text, Teams-Text). Mails aus der eigenen Firma, Abwesenheitsnotizen und Unzustellbar-Meldungen zählen nie als Antwort.',
 	].join('\n'), { breite: 980, hoehe: 340 });
 
 	// ---------------------------------------------------------------- Auslöser und Einstellungen
@@ -182,11 +182,11 @@ const von = absender.length ? absender.map((x) => "from/emailAddress/address eq 
 return [{ json: { filter_verlauf: "conversationId eq '" + q(z.conversation_id) + "'", filter_absender: 'receivedDateTime ge ' + seit + ' and (' + von + ')' } }];
 `);
 	const verlauf = graph(wf, 'Verlauf lesen', [1120, 400], 'GET', `=${GRAPH}/users/${P}/messages`, {
-		query: { $filter: '={{ $json.filter_verlauf }}', $select: 'from,receivedDateTime,isDraft', $top: '100' },
+		query: { $filter: '={{ $json.filter_verlauf }}', $select: 'from,receivedDateTime,sentDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '100' },
 		node: { retryOnFail: false },
 	}, VOLL);
 	const antworten = graph(wf, 'Empfänger-Antworten lesen', [1340, 400], 'GET', `=${GRAPH}/users/${P}/messages`, {
-		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_absender }}", $select: 'from,receivedDateTime,isDraft', $top: '50' },
+		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_absender }}", $select: 'from,receivedDateTime,isDraft,subject,bodyPreview', $top: '50' },
 		node: { retryOnFail: false, executeOnce: true },
 	}, VOLL);
 	const entscheiden = wf.code('Entscheiden', [1560, 400], ['angebote'], `
@@ -198,18 +198,25 @@ const v = lesen($('Verlauf lesen').first().json);
 // Verlauf nicht lesbar: lieber nichts tun als ungeprüft nachfassen; der nächste Lauf versucht es erneut.
 if (!v) return [];
 const a = lesen($input.first().json) || [];
-// Mails aus dem eigenen Postfach (Exchange-interne Absenderadresse ohne @) zählen nie als Antwort.
-const fremd = [...v, ...a].filter((m) => String((m.from && m.from.emailAddress && m.from.emailAddress.address) || '').includes('@'));
-const beantwortet = angebote.antwortErhalten(fremd, c.postfach, z.gesendet_am);
-const d = angebote.entscheiden({ zeile: z, angebote: c.angebote, jetzt, beantwortet });
-if (d.weg === 'beantwortet') return [{ json: { weg: 'abschliessen', grund: d.grund, aenderung: { status: angebote.STATUS.BEANTWORTET, grund: d.grund, ...angebote.abschluss(jetzt, c.aufbewahrung_tage) } } }];
-if (d.weg === 'nachfassen') return [{ json: { weg: 'nachfassen', grund: d.grund, nr: Number(z.nachfass_nr || 0) + 1 } }];
-return [];
+// Echte Antwort = Mail von außerhalb der Firma (keine Abwesenheitsnotiz, keine Unzustellbar-Meldung, kein Kollege).
+const r = angebote.verlaufAuswerten({ messages: [...v, ...a], postfach: c.postfach, seit: z.gesendet_am });
+const d = angebote.entscheiden({ zeile: z, angebote: c.angebote, jetzt, beantwortet: r.antwort });
+if (d.weg === 'beantwortet') return [{ json: { weg: 'speichern', grund: d.grund, kategorie: 'beantwortet', aenderung: { status: angebote.STATUS.BEANTWORTET, grund: d.grund, ...angebote.abschluss(jetzt, c.aufbewahrung_tage) } } }];
+if (d.weg === 'beenden') return [];
+// Angebot kam zurück (Unzustellbar-Meldung): melden, nicht nachfassen.
+if (r.unzustellbar) return [{ json: { weg: 'unzustellbar', grund: 'unzustellbar', kategorie: null, aenderung: { status: angebote.STATUS.BEENDET, grund: 'unzustellbar', ...angebote.abschluss(jetzt, c.aufbewahrung_tage) } } }];
+if (d.weg !== 'nachfassen') return [];
+// Ein Mitarbeiter hat schon selbst nachgefasst: Frist ab dieser Mail neu rechnen.
+if (r.letzteEigene) {
+	const neu = angebote.faelligAm(r.letzteEigene, c.angebote.tage, c);
+	if (new Date(neu).getTime() > new Date(jetzt).getTime()) return [{ json: { weg: 'speichern', grund: 'selbst_nachgefasst', kategorie: null, aenderung: { faellig_am: neu, grund: 'selbst_nachgefasst' } } }];
+}
+return [{ json: { weg: 'nachfassen', grund: d.grund, nr: Number(z.nachfass_nr || 0) + 1 } }];
 `);
 	const antwortWeiche = wf.node('Antwort gekommen?', 'n8n-nodes-base.switch', [1780, 400], {
 		mode: 'rules',
 		rules: {
-			values: ['abschliessen', 'nachfassen'].map((w) => ({
+			values: ['speichern', 'nachfassen', 'unzustellbar'].map((w) => ({
 				conditions: bedingungen([bedingung('={{ $json.weg }}', { type: 'string', operation: 'equals' }, w)]),
 				renameOutput: true,
 				outputKey: w,
@@ -266,6 +273,25 @@ return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payl
 		jsonBody: '={{ JSON.stringify($json.payload) }}',
 		options: { ...VOLL, timeout: 20000 },
 	}, { onError: 'continueRegularOutput', alwaysOutputData: true });
+	// ---------------------------------------------------------------- unzustellbar: melden, nicht nachfassen
+	const unzMeldung = wf.code('Unzustellbar-Meldung bauen', [2000, 760], ['angebote'], `
+const c = ${S};
+const z = $('Angebot lesen').first().json;
+const k = angebote.unzustellbarKarte({ zeile: z, zone: c.zeitzone });
+const payload = { body: { contentType: 'html', content: '<attachment id="karte1"></attachment>' }, attachments: [{ id: 'karte1', contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: JSON.stringify(k) }] };
+return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payload } }];
+`);
+	const unzTeams = wf.node('Teams unzustellbar senden', 'n8n-nodes-base.httpRequest', [2220, 760], {
+		method: 'POST',
+		url: `=${GRAPH}/teams/{{ encodeURIComponent($json.team_id) }}/channels/{{ encodeURIComponent($json.channel_id) }}/messages`,
+		authentication: 'predefinedCredentialType',
+		nodeCredentialType: 'microsoftTeamsOAuth2Api',
+		sendBody: true,
+		specifyBody: 'json',
+		jsonBody: '={{ JSON.stringify($json.payload) }}',
+		options: { ...VOLL, timeout: 20000 },
+	}, { onError: 'continueRegularOutput', alwaysOutputData: true });
+
 	const fortDaten = wf.code('Fortschreiben (Daten)', [3320, 520], ['angebote'], `
 const c = ${S};
 const z = $('Angebot lesen').first().json;
@@ -286,7 +312,7 @@ let art = null;
 let mid = '';
 if (lief('Angebot merken')) { art = 'offen'; mid = $('Angebot prüfen').first().json.angebot_message_id; }
 else if (lief('Angebot fortschreiben')) { art = 'nachgefasst'; mid = $('Angebot lesen').first().json.angebot_message_id; }
-else if (lief('Angebot abschließen')) { art = 'beantwortet'; mid = $('Angebot lesen').first().json.angebot_message_id; }
+else if (lief('Angebot abschließen')) { art = $('Entscheiden').first().json.kategorie || null; mid = $('Angebot lesen').first().json.angebot_message_id; }
 if (!art || !mid) return [];
 const k = c.kategorien;
 return [{ json: { name: k[art].name, farbe: k[art].farbe || 'preset7', alle: ['offen', 'nachgefasst', 'beantwortet'].map((x) => k[x].name), internet_message_id: mid } }];
@@ -323,6 +349,8 @@ return mails.map((m) => ({ json: { graph_id: m.id, categories: [...(m.categories
 	wf.kette(lesen, vorbereiten, verlauf, antworten, entscheiden, antwortWeiche);
 	wf.verbinde(antwortWeiche, abschlussDaten, 0);
 	wf.verbinde(antwortWeiche, textBauen, 1);
+	wf.verbinde(antwortWeiche, unzMeldung, 2);
+	wf.kette(unzMeldung, unzTeams, abschlussDaten);
 	wf.kette(abschlussDaten, abschluss, katBestimmen);
 	wf.kette(textBauen, mailSuchen, antwortAnlegen, befuellen, meldung, teams, fortDaten, fort, katBestimmen);
 	wf.kette(katBestimmen, katAnlegen, katSuchen, katBerechnen, katSetzen);

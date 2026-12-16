@@ -164,6 +164,85 @@ function antwortErhalten(messages, postfach, seit) {
 	});
 }
 
+// ---------------------------------------------------------------- Verlauf auswerten (nur IPS Angebotsüberwachung)
+const AUTO_BETREFF = /(automatische antwort|automatic reply|auto[- ]?reply|autoreply|abwesenheitsnotiz|abwesenheit|out of (the )?office|réponse automatique|risposta automatica|respuesta automática)/i;
+const AUTO_TEXT = /(diese nachricht wurde automatisch|automatisch erstellt|automatisch generiert|automatische (antwort|benachrichtigung)|this is an automat|automatic(ally)? (reply|generated)|auto-?reply)/i;
+const NDR_ABSENDER = /^(postmaster|mailer-daemon|microsoftexchange[0-9a-f]*)@/i;
+const NDR_BETREFF = /^(unzustellbar|nicht zustellbar|undeliverable|undelivered mail|delivery status notification \(failure\)|mail delivery failed|delivery has failed|returned mail|failure notice)/i;
+const MIN_ABSTAND_MS = 2 * 60000; // das Angebot selbst (gleiche Sekunde) nicht als eigene Nachfass-Mail zählen
+
+/** Automatische Antwort (Abwesenheitsnotiz o. Ä.)? Betreff oder eindeutiger Hinweis im Textanfang. */
+function istAutoAntwort(m) {
+	const betreff = text(m && m.subject).replace(/^((aw|re|wg|fw|fwd)\s*:\s*)+/i, '');
+	return AUTO_BETREFF.test(betreff) || AUTO_TEXT.test(text(m && m.bodyPreview));
+}
+
+/** Unzustellbar-Meldung (NDR) des Mailservers? */
+function istUnzustellbar(m) {
+	return NDR_ABSENDER.test(adresse(m && m.from)) || NDR_BETREFF.test(text(m && m.subject).trim());
+}
+
+/**
+ * Wertet die Mails aus Verlauf und Empfänger-Suche aus (IPS Angebotsüberwachung).
+ * - antwort: eine echte Mail von außerhalb der Firma nach dem Angebot (keine Abwesenheitsnotiz, keine Unzustellbar-Meldung,
+ *   keine Mail eines Kollegen, kein Entwurf).
+ * - unzustellbar: eine Unzustellbar-Meldung nach dem Angebot.
+ * - letzteEigene: Zeitpunkt der letzten Mail aus der eigenen Firma an jemanden außerhalb nach dem Angebot
+ *   (ein Mitarbeiter hat schon selbst nachgefasst) oder null.
+ * Eigene Firma = Domain des Postfachs; Exchange-interne Absender ohne @ gehören auch dazu.
+ */
+function verlaufAuswerten({ messages, postfach, seit }) {
+	const eigen = domain(postfach);
+	const grenze = new Date(seit).getTime();
+	const r = { antwort: false, unzustellbar: false, letzteEigene: null };
+	if (!Number.isFinite(grenze)) return r;
+	let letzte = null;
+	for (const m of messages || []) {
+		if (!m || m.isDraft === true) continue;
+		const t = new Date(m.receivedDateTime || m.sentDateTime).getTime();
+		if (!Number.isFinite(t) || t <= grenze) continue;
+		const von = adresse(m.from);
+		const intern = !von.includes('@') || domain(von) === eigen;
+		if (istUnzustellbar(m)) { r.unzustellbar = true; continue; }
+		if (intern) {
+			const nachAussen = [...(m.toRecipients || []), ...(m.ccRecipients || [])].some((x) => { const a = adresse(x); return a.includes('@') && domain(a) !== eigen; });
+			if (nachAussen && t > grenze + MIN_ABSTAND_MS && (letzte === null || t > letzte)) letzte = t;
+			continue;
+		}
+		if (istAutoAntwort(m)) continue;
+		r.antwort = true;
+	}
+	r.letzteEigene = letzte === null ? null : new Date(letzte).toISOString();
+	return r;
+}
+
+/** Teams-Karte „Angebot nicht zugestellt“ (IPS Angebotsüberwachung). */
+function unzustellbarKarte({ zeile, zone }) {
+	const z = zeile || {};
+	const tz = zone || 'Europe/Berlin';
+	const e = empfaengerLesen(z);
+	const wer = [...e.an, ...e.cc].map((r) => (r.name && r.name.toLowerCase() !== r.adresse ? `${r.name} ${r.adresse}` : r.adresse)).join(', ');
+	const g = new Date(z.gesendet_am);
+	const ok = Number.isFinite(g.getTime());
+	const datum = ok ? new Intl.DateTimeFormat('de-DE', { timeZone: tz, day: '2-digit', month: '2-digit', year: 'numeric' }).format(g) : '–';
+	const uhr = ok ? new Intl.DateTimeFormat('de-DE', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(g) : '–';
+	const zeilen = [
+		`Das Angebot vom ${datum} um ${uhr} Uhr konnte nicht zugestellt werden.`,
+		`Empfänger: ${wer || '–'}`,
+		z.betreff ? `Betreff: ${z.betreff}` : null,
+		'Bitte die Adresse prüfen und das Angebot erneut senden. Für dieses Angebot wird nicht nachgefasst.',
+	].filter((x) => x !== null);
+	return {
+		type: 'AdaptiveCard',
+		$schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+		version: '1.4',
+		body: [
+			{ type: 'TextBlock', text: 'Angebot nicht zugestellt', weight: 'bolder', size: 'medium', color: 'attention', wrap: true },
+			...zeilen.map((t) => ({ type: 'TextBlock', text: t, wrap: true, spacing: 'Medium' })),
+		],
+	};
+}
+
 /** Datum für den Mailtext ("14.12.2026" bzw. "14 December 2026"). */
 function datumText(iso, zone, sprache) {
 	const d = new Date(iso);
@@ -335,4 +414,4 @@ function abschluss(jetzt, aufbewahrung_tage) {
 	return { erledigt_am: j.toISOString(), loeschen_ab: new Date(j.getTime() + tage * TAG_MS).toISOString() };
 }
 
-module.exports = { STATUS, istAngebot, istAgentenMail, externeEmpfaenger, faelligAm, erfassungPruefen, antwortErhalten, datumText, nachfassText, empfaengerLesen, karteHtml, followUpKarte, neueZeile, entscheiden, nachNachfassen, abschluss };
+module.exports = { STATUS, istAngebot, istAgentenMail, externeEmpfaenger, faelligAm, erfassungPruefen, antwortErhalten, istAutoAntwort, istUnzustellbar, verlaufAuswerten, unzustellbarKarte, datumText, nachfassText, empfaengerLesen, karteHtml, followUpKarte, neueZeile, entscheiden, nachNachfassen, abschluss };

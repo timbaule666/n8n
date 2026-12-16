@@ -19,8 +19,8 @@ test('Aufbau: Name mit IPS-Präfix', () => {
 	assert.equal(wf.name, 'IPS Angebotsüberwachung');
 });
 
-test('Aufbau: 36 Nodes, alle Namen eindeutig', () => {
-	assert.equal(wf.nodes.length, 36);
+test('Aufbau: 38 Nodes, alle Namen eindeutig', () => {
+	assert.equal(wf.nodes.length, 38);
 	assert.equal(new Set(wf.nodes.map((n) => n.name)).size, wf.nodes.length);
 });
 
@@ -66,9 +66,10 @@ test('Aufbau: Weiche "Was ist zu tun?" mit Ausgängen in fester Reihenfolge', ()
 	assert.deepEqual(c, [['Einzeln bearbeiten'], ['Fällige Angebote lesen', 'Alte Einträge löschen'], ['Gesendete Mail laden'], ['Angebot lesen']]);
 });
 
-test('Aufbau: Weiche "Antwort gekommen?" → abschließen / nachfassen', () => {
+test('Aufbau: Weiche "Antwort gekommen?" → speichern / nachfassen / unzustellbar', () => {
+	assert.deepEqual(h.node(wf, 'Antwort gekommen?').parameters.rules.values.map((v) => v.outputKey), ['speichern', 'nachfassen', 'unzustellbar']);
 	const c = wf.connections['Antwort gekommen?'].main.map((x) => x.map((y) => y.node));
-	assert.deepEqual(c, [['Abschluss (Daten)'], ['Nachfass-Text bauen']]);
+	assert.deepEqual(c, [['Abschluss (Daten)'], ['Nachfass-Text bauen'], ['Unzustellbar-Meldung bauen']]);
 });
 
 test('Aufbau: alle Verbindungen zeigen auf vorhandene Nodes', () => {
@@ -132,7 +133,7 @@ for (const n of http) {
 	test(`Graph: "${n.name}" geht nur an graph.microsoft.com mit hinterlegtem Zugang`, () => {
 		assert.ok(String(n.parameters.url).startsWith('=https://graph.microsoft.com/v1.0/'), n.parameters.url);
 		assert.equal(n.parameters.authentication, 'predefinedCredentialType');
-		const erwartet = n.name === 'Teams-Meldung senden' ? 'microsoftTeamsOAuth2Api' : 'microsoftOutlookOAuth2Api';
+		const erwartet = n.name.startsWith('Teams') ? 'microsoftTeamsOAuth2Api' : 'microsoftOutlookOAuth2Api';
 		assert.equal(n.parameters.nodeCredentialType, erwartet);
 	});
 }
@@ -415,7 +416,8 @@ const entscheidDaten = (verlauf, extra = {}) => ({ Einstellungen: h.einst('2026-
 
 test('Entscheiden: Kunde hat geantwortet → abschließen, Status beantwortet, Löschen nach 30 Tagen', async () => {
 	const [o] = await h.code(wf, 'Entscheiden', [h.graphAntwort([])], entscheidDaten(h.graphAntwort([h.mailVon('max@example.com', '2026-12-15T08:00:00Z')])));
-	assert.equal(o.weg, 'abschliessen');
+	assert.equal(o.weg, 'speichern');
+	assert.equal(o.kategorie, 'beantwortet');
 	assert.equal(o.aenderung.status, 'beantwortet');
 	assert.equal(o.aenderung.erledigt_am, '2026-12-17T10:00:00.000Z');
 	assert.equal(o.aenderung.loeschen_ab, '2027-01-16T10:00:00.000Z');
@@ -423,7 +425,7 @@ test('Entscheiden: Kunde hat geantwortet → abschließen, Status beantwortet, L
 
 test('Entscheiden: Antwort kommt über die Empfänger-Suche (anderer Verlauf) → abschließen', async () => {
 	const [o] = await h.code(wf, 'Entscheiden', [h.graphAntwort([h.mailVon('einkauf@example.com', '2026-12-16T08:00:00Z')])], entscheidDaten(h.graphAntwort([])));
-	assert.equal(o.weg, 'abschliessen');
+	assert.equal(o.weg, 'speichern');
 });
 
 test('Entscheiden: keine Antwort und fällig → nachfassen Runde 1', async () => {
@@ -634,7 +636,7 @@ test('Kategorie: nach dem Nachfassen → "Angebot nachgefasst" (orange)', async 
 });
 
 test('Kategorie: nach einer Antwort → "Angebot beantwortet" (grün)', async () => {
-	const [o] = await h.code(wf, 'Kategorie bestimmen', [{}], katDaten({ 'Angebot abschließen': {}, 'Angebot lesen': h.zeile() }));
+	const [o] = await h.code(wf, 'Kategorie bestimmen', [{}], katDaten({ 'Angebot abschließen': {}, 'Angebot lesen': h.zeile(), Entscheiden: { kategorie: 'beantwortet' } }));
 	assert.equal(o.name, 'Angebot beantwortet');
 	assert.equal(o.farbe, 'preset4');
 });
@@ -693,4 +695,104 @@ test('Angebot prüfen: "Transportangebot 1.200,- €" wird gemerkt', async () =>
 	const mail = { ...MAIL, subject: 'Ihre Anfrage', uniqueBody: { content: 'Transportangebot: 1.200,- € netto' } };
 	const [z] = await h.code(wf, 'Angebot prüfen', [{}], pruefDaten(mail));
 	assert.equal(z.status, 'offen');
+});
+
+// ---------------------------------------------------------------- Logik-Korrekturen im Workflow
+const r = (address) => ({ emailAddress: { address } });
+
+test('Verlauf lesen: holt Betreff, Textanfang und Empfänger (für Abwesenheit, Unzustellbar, eigene Mails)', () => {
+	const sel = h.node(wf, 'Verlauf lesen').parameters.queryParameters.parameters.find((p) => p.name === '$select').value;
+	for (const f of ['from', 'receivedDateTime', 'sentDateTime', 'isDraft', 'subject', 'bodyPreview', 'toRecipients', 'ccRecipients']) assert.ok(sel.split(',').includes(f), f);
+});
+
+test('Empfänger-Antworten lesen: holt Betreff und Textanfang', () => {
+	const sel = h.node(wf, 'Empfänger-Antworten lesen').parameters.queryParameters.parameters.find((p) => p.name === '$select').value;
+	for (const f of ['subject', 'bodyPreview']) assert.ok(sel.split(',').includes(f), f);
+});
+
+test('Entscheiden: Abwesenheitsnotiz des Kunden → trotzdem nachfassen', async () => {
+	const auto = h.mailVon('max@example.com', '2026-12-15T08:00:00Z', { subject: 'Automatische Antwort: Angebot Transport' });
+	const [o] = await h.code(wf, 'Entscheiden', [h.graphAntwort([auto])], entscheidDaten(h.graphAntwort([auto])));
+	assert.equal(o.weg, 'nachfassen');
+});
+
+test('Entscheiden: Unzustellbar-Meldung → melden, beenden, nicht nachfassen', async () => {
+	const ndr = h.mailVon('postmaster@example.com', '2026-12-14T09:05:00Z', { subject: 'Unzustellbar: Angebot Transport' });
+	const [o] = await h.code(wf, 'Entscheiden', [h.graphAntwort([])], entscheidDaten(h.graphAntwort([ndr])));
+	assert.equal(o.weg, 'unzustellbar');
+	assert.equal(o.kategorie, null);
+	assert.equal(o.aenderung.status, 'beendet');
+	assert.equal(o.aenderung.grund, 'unzustellbar');
+	assert.equal(o.aenderung.loeschen_ab, '2027-01-16T10:00:00.000Z');
+});
+
+test('Entscheiden: Unzustellbar wird auch vor der Fälligkeit gemeldet', async () => {
+	const ndr = h.mailVon('mailer-daemon@example.com', '2026-12-14T09:05:00Z', { subject: 'Mail delivery failed' });
+	const [o] = await h.code(wf, 'Entscheiden', [h.graphAntwort([])], entscheidDaten(h.graphAntwort([ndr]), { Einstellungen: h.einst('2026-12-15T10:00:00.000Z') }));
+	assert.equal(o.weg, 'unzustellbar');
+});
+
+test('Entscheiden: echte Antwort geht vor Unzustellbar', async () => {
+	const ndr = h.mailVon('postmaster@example.com', '2026-12-14T09:05:00Z', { subject: 'Unzustellbar: Angebot' });
+	const [o] = await h.code(wf, 'Entscheiden', [h.graphAntwort([h.mailVon('einkauf@example.com', '2026-12-15T08:00:00Z')])], entscheidDaten(h.graphAntwort([ndr])));
+	assert.equal(o.weg, 'speichern');
+	assert.equal(o.kategorie, 'beantwortet');
+});
+
+test('Entscheiden: Kollege schreibt intern im Verlauf → keine Antwort, nachfassen', async () => {
+	const intern = h.mailVon('kollege@firma.de', '2026-12-15T08:00:00Z', { toRecipients: [r('chef@firma.de')] });
+	const [o] = await h.code(wf, 'Entscheiden', [h.graphAntwort([])], entscheidDaten(h.graphAntwort([intern])));
+	assert.equal(o.weg, 'nachfassen');
+});
+
+test('Entscheiden: selbst nachgefasst vor 1 Tag → Frist ab dieser Mail, kein Entwurf', async () => {
+	const eigen = h.mailVon('angebote@firma.de', '2026-12-16T09:00:00Z', { toRecipients: [r('max@example.com')] });
+	const [o] = await h.code(wf, 'Entscheiden', [h.graphAntwort([])], entscheidDaten(h.graphAntwort([eigen])));
+	assert.equal(o.weg, 'speichern');
+	assert.equal(o.kategorie, null);
+	assert.deepEqual(o.aenderung, { faellig_am: '2026-12-19T09:00:00.000Z', grund: 'selbst_nachgefasst' });
+});
+
+test('Entscheiden: selbst nachgefasst, aber auch danach X Tage keine Antwort → jetzt nachfassen', async () => {
+	const eigen = h.mailVon('angebote@firma.de', '2026-12-14T10:00:00Z', { toRecipients: [r('max@example.com')] });
+	const [o] = await h.code(wf, 'Entscheiden', [h.graphAntwort([])], entscheidDaten(h.graphAntwort([eigen]), { Einstellungen: h.einst('2026-12-17T11:00:00.000Z') }));
+	assert.equal(o.weg, 'nachfassen');
+});
+
+test('Entscheiden: selbst nachgefasst und Kunde hat geantwortet → beantwortet', async () => {
+	const eigen = h.mailVon('angebote@firma.de', '2026-12-16T09:00:00Z', { toRecipients: [r('max@example.com')] });
+	const [o] = await h.code(wf, 'Entscheiden', [h.graphAntwort([h.mailVon('max@example.com', '2026-12-16T12:00:00Z')])], entscheidDaten(h.graphAntwort([eigen])));
+	assert.equal(o.kategorie, 'beantwortet');
+});
+
+test('Entscheiden: Angebot nicht mehr offen → nichts, auch bei Unzustellbar', async () => {
+	const ndr = h.mailVon('postmaster@example.com', '2026-12-14T09:05:00Z', { subject: 'Unzustellbar: Angebot' });
+	assert.deepEqual(await h.code(wf, 'Entscheiden', [h.graphAntwort([])], entscheidDaten(h.graphAntwort([ndr]), { 'Angebot lesen': h.zeile({ status: 'nachgefasst' }) })), []);
+});
+
+test('Unzustellbar-Meldung bauen: rote Teams-Karte an den Kanal aus den Einstellungen', async () => {
+	const [o] = await h.code(wf, 'Unzustellbar-Meldung bauen', [{}], { Einstellungen: h.einst(), 'Angebot lesen': h.zeile() });
+	assert.equal(o.team_id, h.EINSTELLUNGEN.teams.team_id);
+	assert.equal(o.channel_id, h.EINSTELLUNGEN.teams.channel_id);
+	assert.equal(o.payload.attachments[0].contentType, 'application/vnd.microsoft.card.adaptive');
+	const k = JSON.parse(o.payload.attachments[0].content);
+	assert.equal(k.body[0].text, 'Angebot nicht zugestellt');
+	assert.equal(k.body[0].color, 'attention');
+});
+
+test('Aufbau: Unzustellbar-Weg endet in derselben Speicherung (Abschluss (Daten) → Angebot abschließen)', () => {
+	assert.deepEqual(wf.connections['Unzustellbar-Meldung bauen'].main[0].map((x) => x.node), ['Teams unzustellbar senden']);
+	assert.deepEqual(wf.connections['Teams unzustellbar senden'].main[0].map((x) => x.node), ['Abschluss (Daten)']);
+});
+
+test('Aufbau: Teams-Fehler beim Unzustellbar-Hinweis hält das Speichern nicht auf', () => {
+	assert.equal(h.node(wf, 'Teams unzustellbar senden').onError, 'continueRegularOutput');
+});
+
+test('Kategorie: Frist verschoben (selbst nachgefasst) → Kategorie bleibt unverändert', async () => {
+	assert.deepEqual(await h.code(wf, 'Kategorie bestimmen', [{}], katDaten({ 'Angebot abschließen': {}, 'Angebot lesen': h.zeile(), Entscheiden: { kategorie: null } })), []);
+});
+
+test('Kategorie: unzustellbar → Kategorie bleibt unverändert', async () => {
+	assert.deepEqual(await h.code(wf, 'Kategorie bestimmen', [{}], katDaten({ 'Angebot abschließen': {}, 'Angebot lesen': h.zeile(), Entscheiden: { weg: 'unzustellbar', kategorie: null } })), []);
 });
