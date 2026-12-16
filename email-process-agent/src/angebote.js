@@ -1,17 +1,21 @@
 'use strict';
-// Angebote nachfassen. Ein Mitarbeiter schickt das Angebot als Antwort auf die Anfrage; die Postfach-Kopie meldet jede
-// neu gesendete Mail an "EPA-17 Angebot erfassen". Dieses Modul entscheidet, ob es das erste Angebot zu einem Vorgang
-// ist (dann wird es gemerkt), wann nachgefasst wird und ob der Kunde inzwischen geantwortet hat.
+// Angebote nachfassen – eigener Ablauf, unabhängig von den Vorgängen und vom normalen Nachfassen (EPA-04).
+// Ein Mitarbeiter verschickt aus Outlook ein Angebot an jemanden außerhalb der Firma. Die Postfach-Kopie meldet jede neu
+// gesendete Mail an "EPA-17 Angebot erfassen". Dieses Modul entscheidet, ob die Mail ein Angebot ist und ob es das erste
+// Angebot in diesem Mailverlauf ist (dann wird es gemerkt), wann nachgefasst wird (spätestens nach X Tagen) und ob der
+// Empfänger inzwischen geantwortet hat.
 // Es wird nie automatisch gesendet: Der Nachfass-Text ist immer ein Entwurf in Outlook (feste Vorlage, ohne KI).
-// Module fristen und entwurf werden als Parameter übergeben (im Code-Node eingebettet).
-// Die Einstellung je Kunde (config.angebote: aktiv, vorgangstyp, tage, anzahl) prüft src/configValidator.js.
+// Das Modul entwurf wird als Parameter übergeben (im Code-Node eingebettet).
+// Die Einstellung je Kunde (config.angebote: aktiv, tage, anzahl) prüft src/configValidator.js.
 
 const STATUS = Object.freeze({
 	OFFEN: 'offen', // gemerkt, Nachfassen steht aus
-	BEANTWORTET: 'beantwortet', // Kunde hat geantwortet: kein Nachfassen
+	BEANTWORTET: 'beantwortet', // Empfänger hat geantwortet: kein Nachfassen
 	NACHGEFASST: 'nachgefasst', // alle Nachfass-Entwürfe angelegt
-	BEENDET: 'beendet', // abgebrochen (Kunde/Config weg, Fehler)
+	BEENDET: 'beendet', // abgebrochen (Nachfassen ausgeschaltet)
 });
+
+const TAG_MS = 86400000;
 
 function text(s) {
 	return String(s ?? '');
@@ -19,6 +23,11 @@ function text(s) {
 
 function adresse(r) {
 	return text(r && r.emailAddress && r.emailAddress.address).trim().toLowerCase();
+}
+
+function domain(a) {
+	const i = text(a).lastIndexOf('@');
+	return i < 0 ? '' : text(a).slice(i + 1).trim().toLowerCase();
 }
 
 /**
@@ -45,48 +54,79 @@ function istAngebot({ betreff, inhalt, anhaenge }) {
 	return { angebot, gruende };
 }
 
-/** Mail stammt vom Agenten selbst (Rückfrage, Erinnerung, Terminbestätigung): trägt die Freigabe-Kennung. */
+/** Mail stammt vom Agenten selbst (Rückfrage, Erinnerung, Nachfass-Entwurf …): trägt die Freigabe-Kennung. */
 function istAgentenMail(mail, propId) {
 	const props = (mail && mail.singleValueExtendedProperties) || [];
 	return props.some((p) => p && String(p.id || '').toLowerCase() === String(propId || '').toLowerCase() && text(p.value).trim() !== '');
 }
 
-/** N Geschäftstage nach `start` (gleiche Uhrzeit, innerhalb der Geschäftszeit des Kunden). */
-function faelligAm(start, tage, cfg, fristen) {
-	const z = fristen.zeitConfig(cfg);
-	const stundenProTag = (z.bis.hour * 60 + z.bis.minute - z.von.hour * 60 - z.von.minute) / 60;
-	return new Date(fristen.berechneFrist(start, tage * stundenProTag, { ...cfg, frist_nur_geschaeftszeit: true })).toISOString();
+/**
+ * Empfänger außerhalb der eigenen Firma (andere Domain als das Postfach), getrennt nach An und Cc, ohne Doppelte.
+ * @returns {{ an: {adresse,name}[], cc: {adresse,name}[] }}
+ */
+function externeEmpfaenger(mail, postfach) {
+	const eigen = domain(postfach);
+	const gesehen = new Set();
+	const liste = (rs) => (rs || []).map((r) => ({ adresse: adresse(r), name: text(r && r.emailAddress && r.emailAddress.name).trim() }))
+		.filter((r) => r.adresse && r.adresse.includes('@') && domain(r.adresse) !== eigen && !gesehen.has(r.adresse) && gesehen.add(r.adresse));
+	const an = liste(mail && mail.toRecipients);
+	const cc = liste(mail && mail.ccRecipients);
+	return { an, cc };
+}
+
+function luxon() {
+	// eslint-disable-next-line no-undef
+	if (typeof DateTime !== 'undefined' && DateTime && typeof DateTime.fromISO === 'function') return DateTime;
+	return require('luxon').DateTime;
+}
+
+/**
+ * Spätestens `tage` Kalendertage nach `start` (auch über das Wochenende). Fällt der Zeitpunkt außerhalb der
+ * Tageszeit von geschaeftszeiten (von–bis, Zeitzone des Kunden), wird er vorgezogen: nach "bis" auf "bis" desselben
+ * Tages, vor "von" auf "bis" des Vortags. So kommt der Entwurf nie nachts und nie später als nach `tage` Tagen.
+ */
+function faelligAm(start, tage, cfg) {
+	const c = cfg || {};
+	const g = c.geschaeftszeiten || {};
+	const uhr = (s, d) => { const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(text(s)); return m ? { hour: Number(m[1]), minute: Number(m[2]) } : d; };
+	const von = uhr(g.von, { hour: 8, minute: 0 });
+	const bis = uhr(g.bis, { hour: 17, minute: 0 });
+	const DT = luxon();
+	const s = new Date(start);
+	if (!Number.isFinite(s.getTime())) throw new Error(`Ungültiger Zeitpunkt "${start}"`);
+	let t = DT.fromJSDate(new Date(s.getTime() + Number(tage) * TAG_MS)).setZone(c.zeitzone || 'Europe/Berlin');
+	const minuten = t.hour * 60 + t.minute;
+	if (minuten > bis.hour * 60 + bis.minute) t = t.set({ ...bis, second: 0, millisecond: 0 });
+	else if (minuten < von.hour * 60 + von.minute) t = t.minus({ days: 1 }).set({ ...bis, second: 0, millisecond: 0 });
+	return new Date(t.toMillis()).toISOString();
 }
 
 /**
  * Soll die gesendete Mail als Angebot gemerkt werden?
  * @param p.angebote   config.angebote (oder null)
- * @param p.vorgang    Vorgang aus epa_vorgaenge mit derselben conversation_id (oder null)
- * @param p.mail       Graph-Mail (toRecipients, ccRecipients, uniqueBody, subject, sentDateTime, internetMessageId, singleValueExtendedProperties)
+ * @param p.postfach   Adresse des eigenen Postfachs (bestimmt, wer "extern" ist)
+ * @param p.mail       Graph-Mail (toRecipients, ccRecipients, uniqueBody, subject, sentDateTime, internetMessageId, conversationId, singleValueExtendedProperties)
  * @param p.anhaenge   Liste der Anhänge (name)
- * @param p.vorhandene schon gemerkte Angebote zu diesem Vorgang
- * @returns {{ erfassen: boolean, grund: string, gruende?: string[] }}
+ * @param p.vorhandene schon gemerkte Angebote in diesem Mailverlauf
+ * @returns {{ erfassen: boolean, grund: string, gruende?: string[], empfaenger?: object }}
  */
-function erfassungPruefen({ angebote, vorgang, mail, anhaenge, vorhandene, propId }) {
+function erfassungPruefen({ angebote, postfach, mail, anhaenge, vorhandene, propId }) {
 	const nein = (grund, extra = {}) => ({ erfassen: false, grund, ...extra });
 	if (!angebote) return nein('aus');
 	if (!mail || !mail.conversationId) return nein('keine_mail');
 	if (mail.isDraft === true) return nein('entwurf');
 	if (istAgentenMail(mail, propId)) return nein('vom_agenten');
-	if (!vorgang) return nein('kein_vorgang');
-	if (vorgang.vorgangstyp !== angebote.vorgangstyp) return nein('andere_art');
+	const empfaenger = externeEmpfaenger(mail, postfach);
+	if (!empfaenger.an.length && !empfaenger.cc.length) return nein('kein_externer_empfaenger');
 	if ((vorhandene || []).length) return nein('schon_erfasst');
-	const kunde = text(vorgang.absender_adresse).trim().toLowerCase();
-	const an = [...(mail.toRecipients || []), ...(mail.ccRecipients || [])].map(adresse);
-	if (!kunde || !an.includes(kunde)) return nein('anderer_empfaenger');
 	const a = istAngebot({ betreff: mail.subject, inhalt: (mail.uniqueBody && mail.uniqueBody.content) || (mail.body && mail.body.content) || '', anhaenge });
 	if (!a.angebot) return nein('kein_angebot', { gruende: a.gruende });
-	return { erfassen: true, grund: 'angebot', gruende: a.gruende };
+	return { erfassen: true, grund: 'angebot', gruende: a.gruende, empfaenger };
 }
 
 /**
- * Hat der Kunde nach `seit` im Mailverlauf geantwortet? messages: Graph-Mails des Verlaufs (from, receivedDateTime, isDraft).
- * Jede eingegangene Mail, die nicht vom eigenen Postfach kommt, zählt als Antwort.
+ * Hat jemand nach `seit` geantwortet? messages: Graph-Mails (from, receivedDateTime, isDraft) aus dem Mailverlauf und
+ * von den Empfängern des Angebots. Jede eingegangene Mail, die nicht vom eigenen Postfach kommt, zählt als Antwort.
  */
 function antwortErhalten(messages, postfach, seit) {
 	const eigen = text(postfach).trim().toLowerCase();
@@ -144,39 +184,52 @@ function esc(s) {
 	return text(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
+/** Gespeicherte Empfänger einer Zeile lesen ({ an, cc } als JSON-Text). */
+function empfaengerLesen(zeile) {
+	try {
+		const e = JSON.parse(text(zeile && zeile.empfaenger) || '{}');
+		const l = (x) => (Array.isArray(x) ? x.map((r) => ({ adresse: text(r && r.adresse).trim().toLowerCase(), name: text(r && r.name).trim() })).filter((r) => r.adresse.includes('@')) : []);
+		return { an: l(e.an), cc: l(e.cc) };
+	} catch (e) {
+		return { an: [], cc: [] };
+	}
+}
+
 /** Teams-Meldung zum angelegten Nachfass-Entwurf (Kanal "2 Rückfragen", Anlass angebot_nachfassen). */
-function karteHtml({ vorgang, gesendet_am, zone, tage, nr, anzahl, entwurf_link, entwurf_ok }) {
-	const v = vorgang || {};
-	const wer = v.absender_name ? `${esc(v.absender_name)} &lt;${esc(v.absender_adresse)}&gt;` : esc(v.absender_adresse);
-	const datum = datumText(gesendet_am, zone || 'Europe/Berlin', 'de');
+function karteHtml({ zeile, zone, tage, nr, anzahl, entwurf_link, entwurf_ok }) {
+	const z = zeile || {};
+	const e = empfaengerLesen(z);
+	const wer = [...e.an, ...e.cc].map((r) => (r.name && r.name.toLowerCase() !== r.adresse ? `${esc(r.name)} &lt;${esc(r.adresse)}&gt;` : esc(r.adresse))).join(', ');
+	const datum = datumText(z.gesendet_am, zone || 'Europe/Berlin', 'de');
 	const teile = [
 		'<b>Angebot unbeantwortet – Nachfassen</b>',
 		'',
-		`Vorgangsnummer: <b>${esc(v.vorgangs_id)}</b>`,
-		`Kunde: ${wer}`,
-		v.betreff ? `<b>Betreff: ${esc(v.betreff)}</b>` : null,
-		`Angebot verschickt am ${esc(datum)} – seit ${Number(tage)} Werktag${Number(tage) === 1 ? '' : 'en'} keine Antwort.${Number(anzahl) > 1 ? ` (Nachfassen ${Number(nr)} von ${Number(anzahl)})` : ''}`,
+		`Empfänger: ${wer || '–'}`,
+		z.betreff ? `<b>Betreff: ${esc(z.betreff)}</b>` : null,
+		`Angebot verschickt am ${esc(datum)} – seit ${Number(tage)} Tag${Number(tage) === 1 ? '' : 'en'} keine Antwort.${Number(anzahl) > 1 ? ` (Nachfassen ${Number(nr)} von ${Number(anzahl)})` : ''}`,
 		'',
 		entwurf_ok
-			? 'Ein Nachfass-Entwurf liegt in Outlook im Mailverlauf (Ordner „Entwürfe“). Bitte prüfen und selbst senden – ohne Senden geht nichts an den Kunden.'
-			: '⚠️ Der Nachfass-Entwurf konnte nicht angelegt werden. Bitte selbst beim Kunden nachfragen.',
+			? 'Ein Nachfass-Entwurf liegt in Outlook im Mailverlauf (Ordner „Entwürfe“). Bitte prüfen und selbst senden – ohne Senden geht nichts raus.'
+			: '⚠️ Der Nachfass-Entwurf konnte nicht angelegt werden. Bitte selbst beim Empfänger nachfragen.',
 	];
 	let html = teile.filter((x) => x !== null).join('<br>');
 	if (entwurf_ok && /^https:\/\//.test(text(entwurf_link))) html += `<br><br><a href="${esc(entwurf_link)}">Entwurf in Outlook öffnen</a>`;
 	return html;
 }
 
-/** Zeile für epa_angebote beim Erfassen. */
-function neueZeile({ kunde_id, vorgang, mail, angebote, cfg, fristen, angebot_id }) {
+/** Zeile für epa_angebote beim Erfassen. Gespeichert werden Kennungen, Zeiten, Empfänger und Betreff – kein Mailtext. */
+function neueZeile({ kunde_id, mail, empfaenger, angebote, cfg, angebot_id }) {
 	const gesendet = new Date(mail.sentDateTime || mail.receivedDateTime || Date.now()).toISOString();
 	return {
 		angebot_id,
 		kunde_id,
-		vorgangs_id: vorgang.vorgangs_id,
+		vorgangs_id: '',
 		conversation_id: mail.conversationId,
 		angebot_message_id: mail.internetMessageId || '',
+		empfaenger: JSON.stringify({ an: empfaenger.an, cc: empfaenger.cc }),
+		betreff: text(mail.subject).slice(0, 200),
 		gesendet_am: gesendet,
-		faellig_am: faelligAm(gesendet, angebote.tage, cfg, fristen),
+		faellig_am: faelligAm(gesendet, angebote.tage, cfg),
 		nachfass_nr: 0,
 		status: STATUS.OFFEN,
 		entwurf_id: '',
@@ -188,22 +241,20 @@ function neueZeile({ kunde_id, vorgang, mail, angebote, cfg, fristen, angebot_id
  * Was passiert mit einem fälligen Angebot? (SW Angebot nachfassen)
  * @returns {{ weg: 'beantwortet'|'nachfassen'|'beenden'|'warten', grund: string }}
  */
-function entscheiden({ zeile, angebote, vorgang, jetzt, im_dienst, beantwortet }) {
+function entscheiden({ zeile, angebote, jetzt, beantwortet }) {
 	if (!zeile || zeile.status !== STATUS.OFFEN) return { weg: 'beenden', grund: 'nicht_offen' };
 	if (!angebote) return { weg: 'beenden', grund: 'aus' };
-	if (!vorgang) return { weg: 'beenden', grund: 'kein_vorgang' };
 	if (beantwortet) return { weg: 'beantwortet', grund: 'antwort' };
 	if (new Date(zeile.faellig_am).getTime() > new Date(jetzt).getTime()) return { weg: 'warten', grund: 'nicht_faellig' };
-	if (!im_dienst) return { weg: 'warten', grund: 'ausser_geschaeftszeit' };
 	return { weg: 'nachfassen', grund: 'faellig' };
 }
 
 /** Änderung an der Zeile nach dem Nachfassen. Weitere Runde nur, solange anzahl nicht erreicht ist. */
-function nachNachfassen({ zeile, angebote, cfg, fristen, jetzt, entwurf_id, aufbewahrung_tage }) {
+function nachNachfassen({ zeile, angebote, cfg, jetzt, entwurf_id, aufbewahrung_tage }) {
 	const nr = Number(zeile.nachfass_nr || 0) + 1;
 	const weiter = nr < angebote.anzahl;
 	const z = { nachfass_nr: nr, entwurf_id: entwurf_id || '', status: weiter ? STATUS.OFFEN : STATUS.NACHGEFASST };
-	if (weiter) z.faellig_am = faelligAm(jetzt, angebote.tage, cfg, fristen);
+	if (weiter) z.faellig_am = faelligAm(jetzt, angebote.tage, cfg);
 	else Object.assign(z, abschluss(jetzt, aufbewahrung_tage));
 	return z;
 }
@@ -212,7 +263,7 @@ function nachNachfassen({ zeile, angebote, cfg, fristen, jetzt, entwurf_id, aufb
 function abschluss(jetzt, aufbewahrung_tage) {
 	const tage = Number.isFinite(Number(aufbewahrung_tage)) && Number(aufbewahrung_tage) > 0 ? Number(aufbewahrung_tage) : 30;
 	const j = new Date(jetzt);
-	return { erledigt_am: j.toISOString(), loeschen_ab: new Date(j.getTime() + tage * 86400000).toISOString() };
+	return { erledigt_am: j.toISOString(), loeschen_ab: new Date(j.getTime() + tage * TAG_MS).toISOString() };
 }
 
-module.exports = { STATUS, istAngebot, istAgentenMail, faelligAm, erfassungPruefen, antwortErhalten, datumText, nachfassText, karteHtml, neueZeile, entscheiden, nachNachfassen, abschluss };
+module.exports = { STATUS, istAngebot, istAgentenMail, externeEmpfaenger, faelligAm, erfassungPruefen, antwortErhalten, datumText, nachfassText, empfaengerLesen, karteHtml, neueZeile, entscheiden, nachNachfassen, abschluss };

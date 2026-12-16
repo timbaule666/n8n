@@ -6,14 +6,14 @@ module.exports = function () {
 
 	wf.notiz('Notiz Zweck', [-120, -420], [
 		'## EPA-18 Angebote nachfassen',
-		'**Zweck:** Findet gemerkte Angebote (epa_angebote, Status offen), deren Nachfass-Termin erreicht ist, und übergibt jedes einzeln an „EPA SW Angebot nachfassen“ (Antwort prüfen, Nachfass-Entwurf, Meldung in „2 Rückfragen“).',
-		'**Trigger:** Werktags stündlich (Zeitplan in UTC; ob gerade Geschäftszeit des Kunden ist, prüft der Sub-Workflow je Kunde). Manuell mit Eingabe jetzt (Test).',
+		'**Zweck:** Eigener Ablauf, unabhängig von den Vorgängen und vom normalen Nachfassen (EPA-04). Findet gemerkte Angebote (epa_angebote, Status offen), deren Nachfass-Termin erreicht ist, und übergibt jedes einzeln an „EPA SW Angebot nachfassen“ (Antwort prüfen, Nachfass-Entwurf, Meldung in „2 Rückfragen“).',
+		'**Trigger:** Jeden Tag stündlich (auch am Wochenende, damit „spätestens nach X Tagen“ eingehalten wird). Der Nachfass-Termin liegt immer in der Tageszeit von geschaeftszeiten des Kunden (src/angebote.js faelligAm). Manuell mit Eingabe jetzt (Test).',
 		'**Aufräumen:** Abgeschlossene Einträge werden nach der Aufbewahrungsfrist des Kunden gelöscht (loeschen_ab).',
 		'**Höchstens 50 Angebote je Lauf;** der Rest kommt im nächsten Lauf.',
 	].join('\n'), { breite: 760, hoehe: 280 });
 
-	const zeitplan = wf.node('Werktags stündlich', 'n8n-nodes-base.scheduleTrigger', [0, -100], {
-		rule: { interval: [{ field: 'cronExpression', expression: '25 6-17 * * 1-5' }] },
+	const zeitplan = wf.node('Täglich stündlich', 'n8n-nodes-base.scheduleTrigger', [0, -100], {
+		rule: { interval: [{ field: 'cronExpression', expression: '25 5-18 * * *' }] },
 	});
 	const manuell = wf.trigger('Bei Aufruf (Test/manuell)', [0, 100], [['jetzt', 'string']]);
 	const vorbereiten = wf.code('Lauf vorbereiten', [220, 0], ['fehlerklassen'], `

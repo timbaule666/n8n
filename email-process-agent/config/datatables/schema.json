@@ -246,6 +246,8 @@
       "vorgangs_id": "string",
       "conversation_id": "string",
       "angebot_message_id": "string",
+      "empfaenger": "string",
+      "betreff": "string",
       "gesendet_am": "date",
       "faellig_am": "date",
       "nachfass_nr": "number",

@@ -3,7 +3,7 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## EPA-18 Angebote nachfassen\n**Zweck:** Findet gemerkte Angebote (epa_angebote, Status offen), deren Nachfass-Termin erreicht ist, und übergibt jedes einzeln an „EPA SW Angebot nachfassen“ (Antwort prüfen, Nachfass-Entwurf, Meldung in „2 Rückfragen“).\n**Trigger:** Werktags stündlich (Zeitplan in UTC; ob gerade Geschäftszeit des Kunden ist, prüft der Sub-Workflow je Kunde). Manuell mit Eingabe jetzt (Test).\n**Aufräumen:** Abgeschlossene Einträge werden nach der Aufbewahrungsfrist des Kunden gelöscht (loeschen_ab).\n**Höchstens 50 Angebote je Lauf;** der Rest kommt im nächsten Lauf.",
+        "content": "## EPA-18 Angebote nachfassen\n**Zweck:** Eigener Ablauf, unabhängig von den Vorgängen und vom normalen Nachfassen (EPA-04). Findet gemerkte Angebote (epa_angebote, Status offen), deren Nachfass-Termin erreicht ist, und übergibt jedes einzeln an „EPA SW Angebot nachfassen“ (Antwort prüfen, Nachfass-Entwurf, Meldung in „2 Rückfragen“).\n**Trigger:** Jeden Tag stündlich (auch am Wochenende, damit „spätestens nach X Tagen“ eingehalten wird). Der Nachfass-Termin liegt immer in der Tageszeit von geschaeftszeiten des Kunden (src/angebote.js faelligAm). Manuell mit Eingabe jetzt (Test).\n**Aufräumen:** Abgeschlossene Einträge werden nach der Aufbewahrungsfrist des Kunden gelöscht (loeschen_ab).\n**Höchstens 50 Angebote je Lauf;** der Rest kommt im nächsten Lauf.",
         "width": 760,
         "height": 280,
         "color": 7
@@ -23,13 +23,13 @@
           "interval": [
             {
               "field": "cronExpression",
-              "expression": "25 6-17 * * 1-5"
+              "expression": "25 5-18 * * *"
             }
           ]
         }
       },
-      "id": "6e925d2f-7f93-4962-ab35-3539a86fa448",
-      "name": "Werktags stündlich",
+      "id": "23d1e4a1-a7a0-4737-afd1-eb591e909aa1",
+      "name": "Täglich stündlich",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
@@ -267,7 +267,7 @@
     }
   ],
   "connections": {
-    "Werktags stündlich": {
+    "Täglich stündlich": {
       "main": [
         [
           {

@@ -221,7 +221,7 @@ test('kalender: optional, Felder müssen zur Vorgangsart passen', () => {
 	assert.equal(validiereConfig({ ...basis, kalender: JSON.stringify({ aktiv: false }) }, b.epa_config_pflichtfelder).config.kalender, null);
 });
 
-test('angebote: optional, Standardwerte, Grenzen, ausgeschalteter Bereich', () => {
+test('angebote: optional, Standardwerte, Grenzen, unabhängig vom Bereich Angebot', () => {
 	const b = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'config', 'datatables', 'beispiel-transport.json'), 'utf8'));
 	const basis = { ...b.epa_config_allgemein[0], postfach: 'a@b.de', freigeber: '["c@b.de"]' };
 	const v = (angebote, extra = {}) => validiereConfig({ ...basis, angebote, ...extra }, b.epa_config_pflichtfelder);
@@ -229,17 +229,16 @@ test('angebote: optional, Standardwerte, Grenzen, ausgeschalteter Bereich', () =
 	assert.equal(v(JSON.stringify({ aktiv: false })).config.angebote, null);
 	const ok = v(JSON.stringify({ aktiv: true }));
 	assert.equal(ok.gueltig, true, ok.fehler.join('\n'));
-	assert.deepEqual(ok.config.angebote, { aktiv: true, vorgangstyp: 'transport', tage: 3, anzahl: 1 });
-	assert.deepEqual(v(JSON.stringify({ aktiv: true, tage: '5', anzahl: 2 })).config.angebote, { aktiv: true, vorgangstyp: 'transport', tage: 5, anzahl: 2 });
+	assert.deepEqual(ok.config.angebote, { aktiv: true, tage: 3, anzahl: 1 });
+	assert.deepEqual(v(JSON.stringify({ aktiv: true, tage: '5', anzahl: 2 })).config.angebote, { aktiv: true, tage: 5, anzahl: 2 });
 	const falsch = v(JSON.stringify({ aktiv: true, tage: 0, anzahl: 9 }));
 	assert.equal(falsch.gueltig, false);
 	assert.match(falsch.fehler.join('\n'), /angebote\.tage/);
 	assert.match(falsch.fehler.join('\n'), /angebote\.anzahl/);
 	assert.match(v('{kaputt').fehler.join('\n'), /angebote: kein gültiges JSON/);
-	// Bereich Angebot ausgeschaltet: ohne Fehler aus
-	const aus = v(JSON.stringify({ aktiv: true }), { bereich_angebot: false });
-	assert.equal(aus.config.angebote, null);
-	assert.doesNotMatch(aus.fehler.join('\n'), /angebote/);
+	// Eigener Ablauf: bleibt an, auch wenn der Bereich Angebot (Vorgangsart transport) ausgeschaltet ist
+	const ohneBereich = v(JSON.stringify({ aktiv: true }), { bereich_angebot: false });
+	assert.deepEqual(ohneBereich.config.angebote, { aktiv: true, tage: 3, anzahl: 1 });
 });
 
 test('PLZ-Regel laender: erlaubte Länder, nicht zusammen mit regex', () => {

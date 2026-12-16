@@ -2,7 +2,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const a = require('../src/angebote');
-const fristen = require('../src/fristen');
 const entwurf = require('../src/entwurf');
 
 const PROP = 'String {00020329-0000-0000-C000-000000000046} Name EPA-Freigabe-ID';
@@ -16,14 +15,15 @@ const CFG = {
 	signatur: 'Mit freundlichen Grüßen\nIhr Team',
 	ki_hinweistext: 'KI-Hinweis.',
 };
-const ANGEBOTE = { aktiv: true, vorgangstyp: 'transport', tage: 3, anzahl: 1 };
-const VORGANG = { vorgangs_id: 'V-2026-0011', vorgangstyp: 'transport', absender_adresse: 'kunde@example.com', absender_name: 'Max Muster', betreff: 'Transport Köln – Bonn' };
+const ANGEBOTE = { aktiv: true, tage: 3, anzahl: 1 };
+const POSTFACH = 'demo@firma.de';
 const mail = (extra = {}) => ({
 	conversationId: 'conv-1',
 	internetMessageId: '<a@b>',
-	subject: 'AW: Transport Köln – Bonn',
+	subject: 'Angebot Transport Köln – Bonn',
 	sentDateTime: '2026-12-14T10:00:00Z',
-	toRecipients: [{ emailAddress: { address: 'Kunde@Example.com' } }],
+	toRecipients: [{ emailAddress: { address: 'Kunde@Example.com', name: 'Max Muster' } }, { emailAddress: { address: 'kollege@firma.de', name: 'Kollege' } }],
+	ccRecipients: [{ emailAddress: { address: 'einkauf@example.com', name: 'einkauf@example.com' } }],
 	uniqueBody: { content: 'Guten Tag, anbei unser Angebot: 450,00 € netto zzgl. MwSt.' },
 	...extra,
 });
@@ -37,27 +37,37 @@ test('istAngebot: Betrag, Anhang, Rückfrage ohne Betrag', () => {
 	assert.equal(a.istAngebot({ betreff: 'RE: Request', inhalt: 'Please find our quotation: 300 EUR net.' }).angebot, true);
 });
 
-test('erfassungPruefen: nur erstes Angebot an den Kunden, nicht vom Agenten', () => {
-	const p = (extra = {}) => a.erfassungPruefen({ angebote: ANGEBOTE, vorgang: VORGANG, mail: mail(), anhaenge: [], vorhandene: [], propId: PROP, ...extra });
-	assert.deepEqual(p(), { erfassen: true, grund: 'angebot', gruende: ['Wort Angebot', 'Betrag in Euro', 'Preisangabe'] });
-	assert.equal(p({ angebote: null }).grund, 'aus');
-	assert.equal(p({ vorgang: null }).grund, 'kein_vorgang');
-	assert.equal(p({ vorgang: { ...VORGANG, vorgangstyp: 'bestellung' } }).grund, 'andere_art');
-	assert.equal(p({ vorhandene: [{ angebot_id: 'A-1' }] }).grund, 'schon_erfasst');
-	assert.equal(p({ mail: mail({ singleValueExtendedProperties: [{ id: PROP, value: 'F-1' }] }) }).grund, 'vom_agenten');
-	assert.equal(p({ mail: mail({ toRecipients: [{ emailAddress: { address: 'kollege@firma.de' } }] }) }).grund, 'anderer_empfaenger');
-	assert.equal(p({ mail: mail({ ccRecipients: [{ emailAddress: { address: 'kunde@example.com' } }], toRecipients: [] }) }).erfassen, true);
-	assert.equal(p({ mail: mail({ uniqueBody: { content: 'Wir melden uns morgen.' } }) }).grund, 'kein_angebot');
-	assert.equal(p({ mail: mail({ isDraft: true }) }).grund, 'entwurf');
+test('externeEmpfaenger: nur andere Domain, An/Cc getrennt, ohne Doppelte', () => {
+	const e = a.externeEmpfaenger(mail({ ccRecipients: [{ emailAddress: { address: 'kunde@example.com' } }, { emailAddress: { address: 'einkauf@example.com', name: '' } }] }), POSTFACH);
+	assert.deepEqual(e, { an: [{ adresse: 'kunde@example.com', name: 'Max Muster' }], cc: [{ adresse: 'einkauf@example.com', name: '' }] });
+	assert.deepEqual(a.externeEmpfaenger(mail({ toRecipients: [{ emailAddress: { address: 'kollege@FIRMA.de' } }], ccRecipients: [] }), POSTFACH), { an: [], cc: [] });
 });
 
-test('faelligAm: 3 Werktage, Wochenende und Feiertag übersprungen', () => {
-	// Mo 14.12.2026 11:00 Berlin -> Do 17.12.2026 11:00
-	assert.equal(a.faelligAm('2026-12-14T10:00:00Z', 3, CFG, fristen), '2026-12-17T10:00:00.000Z');
-	// Do 17.12. 11:00 -> Di 22.12. 11:00 (Wochenende)
-	assert.equal(a.faelligAm('2026-12-17T10:00:00Z', 3, CFG, fristen), '2026-12-22T10:00:00.000Z');
-	// Mi 23.12. 11:00 -> Di 29.12. 11:00 (24.12. ist Arbeitstag, 25./26.12. Feiertage, Wochenende)
-	assert.equal(a.faelligAm('2026-12-23T10:00:00Z', 3, CFG, fristen), '2026-12-29T10:00:00.000Z');
+test('erfassungPruefen: jedes Angebot an Externe, nur das erste im Mailverlauf, nicht vom Agenten, ohne Vorgang', () => {
+	const p = (extra = {}) => a.erfassungPruefen({ angebote: ANGEBOTE, postfach: POSTFACH, mail: mail(), anhaenge: [], vorhandene: [], propId: PROP, ...extra });
+	const ok = p();
+	assert.equal(ok.erfassen, true);
+	assert.deepEqual(ok.gruende, ['Wort Angebot', 'Betrag in Euro', 'Preisangabe']);
+	assert.deepEqual(ok.empfaenger.an.map((r) => r.adresse), ['kunde@example.com']);
+	assert.deepEqual(ok.empfaenger.cc.map((r) => r.adresse), ['einkauf@example.com']);
+	assert.equal(p({ angebote: null }).grund, 'aus');
+	assert.equal(p({ vorhandene: [{ angebot_id: 'A-1' }] }).grund, 'schon_erfasst');
+	assert.equal(p({ mail: mail({ singleValueExtendedProperties: [{ id: PROP, value: 'F-1' }] }) }).grund, 'vom_agenten');
+	assert.equal(p({ mail: mail({ toRecipients: [{ emailAddress: { address: 'kollege@firma.de' } }], ccRecipients: [] }) }).grund, 'kein_externer_empfaenger');
+	assert.equal(p({ mail: mail({ uniqueBody: { content: 'Wir melden uns morgen.' }, subject: 'Termin' }) }).grund, 'kein_angebot');
+	assert.equal(p({ mail: mail({ isDraft: true }) }).grund, 'entwurf');
+	assert.equal(p({ mail: mail({ conversationId: '' }) }).grund, 'keine_mail');
+});
+
+test('faelligAm: spätestens 3 Kalendertage, auch am Wochenende, nie nachts', () => {
+	// Mo 14.12.2026 11:00 Berlin -> Do 17.12. 11:00
+	assert.equal(a.faelligAm('2026-12-14T10:00:00Z', 3, CFG), '2026-12-17T10:00:00.000Z');
+	// Do 17.12. 11:00 -> So 20.12. 11:00 (Wochenende zählt mit)
+	assert.equal(a.faelligAm('2026-12-17T10:00:00Z', 3, CFG), '2026-12-20T10:00:00.000Z');
+	// Mo 14.12. 19:30 Berlin (nach 17:00) -> Do 17.12. 17:00 (vorgezogen, nicht später)
+	assert.equal(a.faelligAm('2026-12-14T18:30:00Z', 3, CFG), '2026-12-17T16:00:00.000Z');
+	// Mo 14.12. 06:00 Berlin (vor 08:00) -> Mi 16.12. 17:00
+	assert.equal(a.faelligAm('2026-12-14T05:00:00Z', 3, CFG), '2026-12-16T16:00:00.000Z');
 });
 
 test('antwortErhalten: nur fremde, eingegangene Mails nach dem Angebot', () => {
@@ -81,36 +91,42 @@ test('nachfassText: Sie, Du, Englisch, zweite Runde; mit Signatur und KI-Hinweis
 	assert.match(en.text, /^Dear John Doe,\n\nwe wanted to briefly check whether you received our offer of 14 December 2026\./);
 });
 
-test('karteHtml: Daten escaped, Link nur bei https und angelegtem Entwurf', () => {
-	const h = a.karteHtml({ vorgang: { ...VORGANG, absender_name: 'Max <b>Muster</b>' }, gesendet_am: '2026-12-14T10:00:00Z', tage: 3, nr: 1, anzahl: 1, entwurf_link: 'https://outlook.office365.com/owa/?ItemID=x', entwurf_ok: true });
+test('karteHtml: Empfänger und Betreff escaped, Link nur bei https und angelegtem Entwurf', () => {
+	const zeile = a.neueZeile({ kunde_id: 'k1', mail: mail({ subject: 'Angebot <b>X</b>' }), empfaenger: { an: [{ adresse: 'kunde@example.com', name: 'Max <b>Muster</b>' }], cc: [] }, angebote: ANGEBOTE, cfg: CFG, angebot_id: 'A-1' });
+	const h = a.karteHtml({ zeile, tage: 3, nr: 1, anzahl: 1, entwurf_link: 'https://outlook.office365.com/owa/?ItemID=x', entwurf_ok: true });
 	assert.match(h, /Angebot unbeantwortet/);
-	assert.match(h, /Max &lt;b&gt;Muster&lt;\/b&gt;/);
-	assert.match(h, /seit 3 Werktagen keine Antwort/);
+	assert.match(h, /Max &lt;b&gt;Muster&lt;\/b&gt; &lt;kunde@example\.com&gt;/);
+	assert.match(h, /Betreff: Angebot &lt;b&gt;X&lt;\/b&gt;/);
+	assert.match(h, /seit 3 Tagen keine Antwort/);
 	assert.match(h, /<a href="https:\/\/outlook\.office365\.com/);
-	const ohne = a.karteHtml({ vorgang: VORGANG, gesendet_am: '2026-12-14T10:00:00Z', tage: 1, nr: 1, anzahl: 1, entwurf_link: 'javascript:alert(1)', entwurf_ok: true });
+	const ohne = a.karteHtml({ zeile, tage: 1, nr: 1, anzahl: 1, entwurf_link: 'javascript:alert(1)', entwurf_ok: true });
 	assert.doesNotMatch(ohne, /<a /);
-	assert.match(ohne, /seit 1 Werktag keine/);
-	assert.match(a.karteHtml({ vorgang: VORGANG, gesendet_am: '2026-12-14T10:00:00Z', tage: 3, entwurf_ok: false }), /konnte nicht angelegt werden/);
+	assert.match(ohne, /seit 1 Tag keine/);
+	assert.match(a.karteHtml({ zeile, tage: 3, entwurf_ok: false }), /konnte nicht angelegt werden/);
 });
 
-test('neueZeile, entscheiden, nachNachfassen', () => {
-	const z = a.neueZeile({ kunde_id: 'k1', vorgang: VORGANG, mail: mail(), angebote: ANGEBOTE, cfg: CFG, fristen, angebot_id: 'A-1' });
+test('neueZeile, empfaengerLesen, entscheiden, nachNachfassen', () => {
+	const e = a.externeEmpfaenger(mail(), POSTFACH);
+	const z = a.neueZeile({ kunde_id: 'k1', mail: mail(), empfaenger: e, angebote: ANGEBOTE, cfg: CFG, angebot_id: 'A-1' });
 	assert.equal(z.status, 'offen');
+	assert.equal(z.vorgangs_id, '');
 	assert.equal(z.faellig_am, '2026-12-17T10:00:00.000Z');
 	assert.equal(z.conversation_id, 'conv-1');
-	const e = (extra) => a.entscheiden({ zeile: z, angebote: ANGEBOTE, vorgang: VORGANG, jetzt: '2026-12-17T11:00:00Z', im_dienst: true, beantwortet: false, ...extra });
-	assert.equal(e().weg, 'nachfassen');
-	assert.equal(e({ beantwortet: true }).weg, 'beantwortet');
-	assert.equal(e({ jetzt: '2026-12-16T11:00:00Z' }).weg, 'warten');
-	assert.equal(e({ im_dienst: false }).weg, 'warten');
-	assert.equal(e({ angebote: null }).weg, 'beenden');
-	assert.equal(e({ vorgang: null }).weg, 'beenden');
-	assert.equal(e({ zeile: { ...z, status: 'beantwortet' } }).weg, 'beenden');
-	const fertig = a.nachNachfassen({ zeile: z, angebote: ANGEBOTE, cfg: CFG, fristen, jetzt: '2026-12-17T11:00:00Z', entwurf_id: 'E1', aufbewahrung_tage: 30 });
+	assert.equal(z.betreff, 'Angebot Transport Köln – Bonn');
+	assert.deepEqual(a.empfaengerLesen(z), e);
+	assert.deepEqual(a.empfaengerLesen({ empfaenger: '{kaputt' }), { an: [], cc: [] });
+	const ent = (extra) => a.entscheiden({ zeile: z, angebote: ANGEBOTE, jetzt: '2026-12-17T11:00:00Z', beantwortet: false, ...extra });
+	assert.equal(ent().weg, 'nachfassen');
+	assert.equal(ent({ jetzt: '2026-12-20T11:00:00Z' }).weg, 'nachfassen');
+	assert.equal(ent({ beantwortet: true }).weg, 'beantwortet');
+	assert.equal(ent({ jetzt: '2026-12-16T11:00:00Z' }).weg, 'warten');
+	assert.equal(ent({ angebote: null }).weg, 'beenden');
+	assert.equal(ent({ zeile: { ...z, status: 'beantwortet' } }).weg, 'beenden');
+	const fertig = a.nachNachfassen({ zeile: z, angebote: ANGEBOTE, cfg: CFG, jetzt: '2026-12-17T11:00:00Z', entwurf_id: 'E1', aufbewahrung_tage: 30 });
 	assert.equal(fertig.status, 'nachgefasst');
 	assert.equal(fertig.nachfass_nr, 1);
 	assert.equal(fertig.loeschen_ab, '2027-01-16T11:00:00.000Z');
-	const weiter = a.nachNachfassen({ zeile: z, angebote: { ...ANGEBOTE, anzahl: 2 }, cfg: CFG, fristen, jetzt: '2026-12-17T11:00:00Z', entwurf_id: 'E1' });
+	const weiter = a.nachNachfassen({ zeile: z, angebote: { ...ANGEBOTE, anzahl: 2 }, cfg: CFG, jetzt: '2026-12-17T11:00:00Z', entwurf_id: 'E1' });
 	assert.equal(weiter.status, 'offen');
-	assert.equal(weiter.faellig_am, '2026-12-22T11:00:00.000Z');
+	assert.equal(weiter.faellig_am, '2026-12-20T11:00:00.000Z');
 });
