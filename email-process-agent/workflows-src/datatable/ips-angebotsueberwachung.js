@@ -26,6 +26,9 @@ const EINSTELLUNGEN = {
 	aufbewahrung_tage: 30,                    // Einträge nach Abschluss so lange behalten
 	teams: { team_id: '<team-id>', channel_id: '<kanal-id>' },
 	telegram_chat_id: '<chat-id>',            // Telegram-Chat für Meldungen, wenn der Workflow hängt
+	wochenbericht: true,                      // jeden Montag 8 Uhr Wochenbericht in Teams (false = aus)
+	vor_ablauf_tage: 2,                       // steht "gültig bis" im Angebot: so viele Tage vor Ablauf nachfassen (0–14)
+	grosse_angebote: { ab_betrag: 0, tage: 2 }, // ab diesem Betrag in € schon nach "tage" Tagen nachfassen (0 = aus)
 	kategorien: {
 		offen: { name: 'Angebot offen', farbe: 'preset3' },             // gelb
 		nachgefasst: { name: 'Angebot nachgefasst', farbe: 'preset1' }, // orange
@@ -59,8 +62,9 @@ module.exports = function () {
 		'**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. „IPS Angebotsüberwachung mueller-logistik“). 2) Im Node „Einstellungen“ nur den markierten Block ausfüllen (kunde_name steht ganz oben in jeder Telegram-Meldung). 3) Outlook-Credential im Trigger und in allen Graph-Nodes, Teams-Credential in den Teams-Nodes, Telegram-Credential in „Telegram senden“ wählen. 4) Veröffentlichen. Die Tabelle ips_angebote teilen sich alle Kunden (Spalte kunde_id).',
 		'**Ablauf:** Neue Mail in „Gesendete Elemente“ → je Mail ein Einzelaufruf (erfassen): Angebot? → merken + Kategorie „Angebot offen“. Stündlich → fällige Angebote → je Angebot ein Einzelaufruf (nachfassen): Antwort von außerhalb der Firma seit dem Angebot (keine Abwesenheitsnotiz)? → „Angebot beantwortet“; Unzustellbar-Meldung → Teams-Hinweis, kein Nachfassen; schon selbst nachgefasst → Frist ab dieser Mail; sonst Entwurf + Teams + „Angebot nachgefasst“.',
 		'**Meldung an den Betreiber (Telegram):** Fehler im Ablauf (Error Trigger „Bei Fehler“ im selben Workflow), jede Stunde Prüfung, ob Postfach und Teams-Kanal erreichbar sind (Zugang abgelaufen?). Nur technische Fehler, keine Meldungen zu Angeboten. Gleiche Meldungen werden entprellt.',
+		'**Angebot verstehen:** Betrag und „gültig bis“ werden aus dem Angebot gelesen (feste Regeln). Läuft die Gültigkeit vor der normalen Frist ab, wird vor_ablauf_tage Tage vorher nachgefasst; der Entwurf nennt die Gültigkeit, die Teams-Karte Wert und Gültigkeit. Große Angebote (grosse_angebote) früher nachfassen. **Wochenbericht:** jeden Montag 8 Uhr in Teams (Vorwoche: verschickt, beantwortet, davon nach dem Nachfassen, offen, Angebotswerte).',
 		'**Logik:** src/angebote.js (Erkennung, Fälligkeit in Kalendertagen innerhalb der Geschäftszeiten, Nachfass-Text, Teams-Text). Mails aus der eigenen Firma, Abwesenheitsnotizen und Unzustellbar-Meldungen zählen nie als Antwort.',
-	].join('\n'), { breite: 980, hoehe: 340 });
+	].join('\n'), { breite: 980, hoehe: 420 });
 
 	// ---------------------------------------------------------------- Auslöser und Einstellungen
 	const gesendet = wf.node('Neue Mail in Gesendete Elemente', 'n8n-nodes-base.microsoftOutlookTrigger', [0, -300], {
@@ -82,6 +86,9 @@ module.exports = function () {
 		['jetzt', 'string'],
 	]);
 	const beiFehler = wf.node('Bei Fehler', 'n8n-nodes-base.errorTrigger', [0, 300], {});
+	const wochen = wf.node('Wochenbericht', 'n8n-nodes-base.scheduleTrigger', [0, 500], {
+		rule: { interval: [{ field: 'cronExpression', expression: '0 8 * * 1' }] },
+	});
 	const einstellungen = wf.code('Einstellungen', [240, -100], ['ipsAlarm'], `
 ${EINSTELLUNGEN}
 
@@ -95,6 +102,10 @@ if (!Number.isInteger(E.anzahl) || E.anzahl < 1 || E.anzahl > 3) fehler.push('an
 if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(E.teams && E.teams.team_id))) fehler.push('teams.team_id');
 if (!/^19:.+@thread\\./.test(String(E.teams && E.teams.channel_id))) fehler.push('teams.channel_id');
 if (!/^-?\\d{5,20}$/.test(String(E.telegram_chat_id))) fehler.push('telegram_chat_id');
+if (E.wochenbericht !== undefined && typeof E.wochenbericht !== 'boolean') fehler.push('wochenbericht (true/false)');
+if (E.vor_ablauf_tage !== undefined && (!Number.isInteger(E.vor_ablauf_tage) || E.vor_ablauf_tage < 0 || E.vor_ablauf_tage > 14)) fehler.push('vor_ablauf_tage (0–14)');
+const g = E.grosse_angebote;
+if (g !== undefined && (!g || typeof g !== 'object' || typeof g.ab_betrag !== 'number' || !(g.ab_betrag >= 0) || (g.ab_betrag > 0 && (!Number.isInteger(g.tage) || g.tage < 1 || g.tage > 30)))) fehler.push('grosse_angebote');
 for (const k of ['offen', 'nachgefasst', 'beantwortet']) if (!E.kategorien || !E.kategorien[k] || !String(E.kategorien[k].name || '').trim()) fehler.push('kategorien.' + k);
 if (fehler.length) throw new Error('Einstellungen unvollständig: ' + fehler.join(', '));
 const cfg = { ...E, postfach: E.postfach.toLowerCase(), ki_hinweistext: '', angebote: { aktiv: true, tage: E.tage, anzahl: E.anzahl } };
@@ -102,6 +113,9 @@ const jetzt = new Date().toISOString();
 const lief = (n) => { try { return $(n).isExecuted; } catch (x) { return false; } };
 if (lief('Bei Fehler')) {
 	return [{ json: { weg: 'fehler', cfg, jetzt, fehler: ipsAlarm.fehlerLesen($('Bei Fehler').first().json) } }];
+}
+if (lief('Wochenbericht')) {
+	return E.wochenbericht === false ? [] : [{ json: { weg: 'bericht', cfg, jetzt } }];
 }
 if (lief('Bei Einzelaufruf')) {
 	const e = $('Bei Einzelaufruf').first().json;
@@ -116,7 +130,7 @@ return [{ json: { weg: 'zeitplan', cfg, jetzt } }];
 	const weiche = wf.node('Was ist zu tun?', 'n8n-nodes-base.switch', [460, -100], {
 		mode: 'rules',
 		rules: {
-			values: ['einzeln', 'zeitplan', 'erfassen', 'nachfassen', 'fehler'].map((w) => ({
+			values: ['einzeln', 'zeitplan', 'erfassen', 'nachfassen', 'fehler', 'bericht'].map((w) => ({
 				conditions: bedingungen([bedingung('={{ $json.weg }}', { type: 'string', operation: 'equals' }, w)]),
 				renameOutput: true,
 				outputKey: w,
@@ -207,7 +221,7 @@ return [{ json: { chat_id: String(e.cfg.telegram_chat_id), text: t } }];
 	const gemerkte = wf.tabelle('Gemerkte Angebote lesen', [1120, 100], 'get', TABELLE, {
 		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['conversation_id', 'eq', "={{ $('Gesendete Mail laden').first().json.conversationId || '__kein_verlauf__' }}"]],
 	}, { alwaysOutputData: true, executeOnce: true });
-	const pruefen = wf.code('Angebot prüfen', [1340, 100], ['angebote'], `
+	const pruefen = wf.code('Angebot prüfen', [1340, 100], ['angebote', 'ipsAngebot'], `
 const c = ${S};
 const mail = $('Gesendete Mail laden').first().json;
 const a = $('Anhänge auflisten').first().json || {};
@@ -216,7 +230,11 @@ const vorhandene = $input.all().map((i) => i.json).filter((z) => z && z.id !== u
 const p = angebote.erfassungPruefen({ angebote: c.angebote, postfach: c.postfach, mail, anhaenge, vorhandene, propId: ${JSON.stringify(PROP_IPS)}, erweitert: true });
 // Kein Angebot (oder schon gemerkt, vom Workflow selbst, nur intern): hier endet der Lauf.
 if (!p.erfassen) return [];
-return [{ json: angebote.neueZeile({ kunde_id: c.kunde_id, mail, empfaenger: p.empfaenger, angebote: c.angebote, cfg: c, angebot_id: 'A-' + require('crypto').randomUUID() }) }];
+const z = angebote.neueZeile({ kunde_id: c.kunde_id, mail, empfaenger: p.empfaenger, angebote: c.angebote, cfg: c, angebot_id: 'A-' + require('crypto').randomUUID() });
+// Angebot verstehen: Betrag und "gültig bis" (nur aus dem neuen Teil der Mail), Frist vor Ablauf bzw. früher bei großen Angeboten.
+const d = ipsAngebot.details({ betreff: mail.subject, inhalt: (mail.uniqueBody && mail.uniqueBody.content) || '', gesendet_am: z.gesendet_am, zone: c.zeitzone });
+const f = ipsAngebot.frist({ start: z.gesendet_am, tage: c.angebote.tage, cfg: c, gueltig_bis: d.gueltig_bis, betrag: d.betrag, faelligAm: angebote.faelligAm });
+return [{ json: { ...z, betrag: d.betrag, gueltig_bis: d.gueltig_bis || '', faellig_am: f.faellig_am } }];
 `);
 	const merken = wf.tabelle('Angebot merken', [1560, 100], 'insert', TABELLE);
 
@@ -242,7 +260,7 @@ return [{ json: { filter_verlauf: "conversationId eq '" + q(z.conversation_id) +
 		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_absender }}", $select: 'from,receivedDateTime,isDraft,subject,bodyPreview', $top: '50' },
 		node: { retryOnFail: false, executeOnce: true },
 	}, VOLL);
-	const entscheiden = wf.code('Entscheiden', [1560, 400], ['angebote'], `
+	const entscheiden = wf.code('Entscheiden', [1560, 400], ['angebote', 'ipsAngebot'], `
 const c = ${S};
 const z = $('Angebot lesen').first().json;
 const jetzt = $('Einstellungen').first().json.jetzt;
@@ -261,7 +279,7 @@ if (r.unzustellbar) return [{ json: { weg: 'unzustellbar', grund: 'unzustellbar'
 if (d.weg !== 'nachfassen') return [];
 // Ein Mitarbeiter hat schon selbst nachgefasst: Frist ab dieser Mail neu rechnen.
 if (r.letzteEigene) {
-	const neu = angebote.faelligAm(r.letzteEigene, c.angebote.tage, c);
+	const neu = angebote.faelligAm(r.letzteEigene, ipsAngebot.tageFuer(c, z.betrag, c.angebote.tage), c);
 	if (new Date(neu).getTime() > new Date(jetzt).getTime()) return [{ json: { weg: 'speichern', grund: 'selbst_nachgefasst', kategorie: null, aenderung: { faellig_am: neu, grund: 'selbst_nachgefasst' } } }];
 }
 return [{ json: { weg: 'nachfassen', grund: d.grund, nr: Number(z.nachfass_nr || 0) + 1 } }];
@@ -287,12 +305,13 @@ return [{ json: $('Entscheiden').first().json.aenderung }];
 	});
 
 	// ---------------------------------------------------------------- nachfassen: Entwurf, Teams, fortschreiben
-	const textBauen = wf.code('Nachfass-Text bauen', [2000, 520], ['angebote', 'entwurf'], `
+	const textBauen = wf.code('Nachfass-Text bauen', [2000, 520], ['angebote', 'entwurf', 'ipsAngebot'], `
 const c = ${S};
 const z = $('Angebot lesen').first().json;
 const e = angebote.empfaengerLesen(z);
 const erster = e.an[0] || e.cc[0] || {};
-const t = angebote.nachfassText({ config: c, name: erster.name || '', gesendet_am: z.gesendet_am, zone: c.zeitzone, referenz: '', nr: $('Entscheiden').first().json.nr, entwurf });
+const zusatz = ipsAngebot.gueltigSatz({ gueltig_bis: z.gueltig_bis, jetzt: $('Einstellungen').first().json.jetzt, sprache: c.sprache, anrede_stil: c.anrede_stil, zone: c.zeitzone });
+const t = angebote.nachfassText({ config: c, name: erster.name || '', gesendet_am: z.gesendet_am, zone: c.zeitzone, referenz: '', nr: $('Entscheiden').first().json.nr, entwurf, zusatz });
 const liste = (x) => x.map((r) => String(r.adresse || '').trim().toLowerCase()).filter((a) => /^[^@\\s]+@[^@\\s]+\\.[a-z]{2,}$/i.test(a)).slice(0, 20).map((a) => ({ emailAddress: { address: a } }));
 const an = liste(e.an);
 const cc = liste(e.cc);
@@ -308,11 +327,14 @@ return [{ json: { html: t.html, an: an.length ? an : cc, cc: an.length ? cc : []
 	const befuellen = graph(wf, 'Nachfass-Entwurf befüllen', [2660, 520], 'PATCH', `=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.id) }}`, {
 		body: `={{ JSON.stringify({ toRecipients: $('Nachfass-Text bauen').first().json.an, ccRecipients: $('Nachfass-Text bauen').first().json.cc, body: { contentType: 'HTML', content: $('Nachfass-Text bauen').first().json.html }, singleValueExtendedProperties: [{ id: ${JSON.stringify(PROP_IPS)}, value: $('Angebot lesen').first().json.angebot_id }], ...(String(($('Angebot-Mail suchen').first().json.value || [{}])[0].subject || '').trim() ? {} : { subject: 'RE: Unser Angebot' }) }) }}`,
 	});
-	const meldung = wf.code('Meldung bauen', [2880, 520], ['angebote'], `
+	const meldung = wf.code('Meldung bauen', [2880, 520], ['angebote', 'ipsAngebot'], `
 const c = ${S};
 const z = $('Angebot lesen').first().json;
 const d = $input.first().json || {};
 const k = angebote.followUpKarte({ zeile: z, zone: c.zeitzone, jetzt: $('Einstellungen').first().json.jetzt, entwurf_id: d.id });
+// Angebotswert und Gültigkeit unter die Empfänger-Zeile.
+const extra = ipsAngebot.kartenZeilen({ betrag: z.betrag, gueltig_bis: z.gueltig_bis, jetzt: $('Einstellungen').first().json.jetzt, zone: c.zeitzone });
+k.karte.body.splice(3, 0, ...extra.map((t) => ({ type: 'TextBlock', text: t, wrap: true, spacing: 'Small' })));
 const payload = { body: { contentType: 'html', content: '<attachment id="karte1"></attachment>' }, attachments: [{ id: 'karte1', contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: JSON.stringify(k.karte) }] };
 return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payload, entwurf_id: d.id || '' } }];
 `);
@@ -345,13 +367,13 @@ return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payl
 		options: { ...VOLL, timeout: 20000 },
 	}, { onError: 'continueRegularOutput', alwaysOutputData: true });
 
-	const fortDaten = wf.code('Fortschreiben (Daten)', [3320, 520], ['angebote'], `
+	const fortDaten = wf.code('Fortschreiben (Daten)', [3320, 520], ['angebote', 'ipsAngebot'], `
 const c = ${S};
 const z = $('Angebot lesen').first().json;
 const t = $input.first().json || {};
 const teamsOk = Number(t.statusCode) === 201;
 // Der Entwurf liegt im Postfach; die Runde zählt auch, wenn Teams nicht erreichbar war (kein stündlicher Neuversuch).
-return [{ json: { ...angebote.nachNachfassen({ zeile: z, angebote: c.angebote, cfg: c, jetzt: $('Einstellungen').first().json.jetzt, entwurf_id: $('Meldung bauen').first().json.entwurf_id, aufbewahrung_tage: c.aufbewahrung_tage }), grund: teamsOk ? '' : 'teams_fehlgeschlagen' } }];
+return [{ json: { ...angebote.nachNachfassen({ zeile: z, angebote: { ...c.angebote, tage: ipsAngebot.tageFuer(c, z.betrag, c.angebote.tage) }, cfg: c, jetzt: $('Einstellungen').first().json.jetzt, entwurf_id: $('Meldung bauen').first().json.entwurf_id, aufbewahrung_tage: c.aufbewahrung_tage }), grund: teamsOk ? '' : 'teams_fehlgeschlagen' } }];
 `);
 	const fort = wf.tabelle('Angebot fortschreiben', [3540, 520], 'update', TABELLE, {
 		bedingungen: [['id', 'eq', "={{ $('Angebot lesen').first().json.id }}"], ['status', 'eq', 'offen']],
@@ -387,11 +409,35 @@ return mails.map((m) => ({ json: { graph_id: m.id, categories: [...(m.categories
 	const katSetzen = graph(wf, 'Kategorie setzen', [4640, 100], 'PATCH', `=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.graph_id) }}`,
 		{ body: '={{ JSON.stringify({ categories: $json.categories }) }}', node: { retryOnFail: false } }, VOLL);
 
+	// ---------------------------------------------------------------- Wochenbericht (Montag 8 Uhr, Teams)
+	const alleLesen = wf.tabelle('Alle Angebote lesen', [680, 1000], 'get', TABELLE, {
+		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`]],
+		alle: true,
+	}, { alwaysOutputData: true, executeOnce: true });
+	const berichtBauen = wf.code('Wochenbericht bauen', [900, 1000], ['ipsAngebot'], `
+const c = ${S};
+const zeilen = $input.all().map((i) => i.json).filter((z) => z && z.id !== undefined);
+const b = ipsAngebot.wochenbericht({ zeilen, jetzt: $('Einstellungen').first().json.jetzt, zone: c.zeitzone, kunde_name: c.kunde_name });
+const payload = { body: { contentType: 'html', content: '<attachment id="karte1"></attachment>' }, attachments: [{ id: 'karte1', contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: JSON.stringify(b.karte) }] };
+return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payload, zahlen: b.zahlen } }];
+`);
+	const berichtTeams = wf.node('Teams Wochenbericht senden', 'n8n-nodes-base.httpRequest', [1120, 1000], {
+		method: 'POST',
+		url: `=${GRAPH}/teams/{{ encodeURIComponent($json.team_id) }}/channels/{{ encodeURIComponent($json.channel_id) }}/messages`,
+		authentication: 'predefinedCredentialType',
+		nodeCredentialType: 'microsoftTeamsOAuth2Api',
+		sendBody: true,
+		specifyBody: 'json',
+		jsonBody: '={{ JSON.stringify($json.payload) }}',
+		options: { ...VOLL, timeout: 20000 },
+	}, { onError: 'continueRegularOutput', alwaysOutputData: true });
+
 	// ---------------------------------------------------------------- Verbindungen
 	wf.kette(gesendet, einstellungen);
 	wf.kette(stuendlich, einstellungen);
 	wf.kette(einzel, einstellungen);
 	wf.kette(beiFehler, einstellungen);
+	wf.kette(wochen, einstellungen);
 	wf.kette(einstellungen, weiche);
 	wf.verbinde(weiche, einzeln, 0);
 	wf.verbinde(weiche, faellig, 1);
@@ -400,6 +446,8 @@ return mails.map((m) => ({ json: { graph_id: m.id, categories: [...(m.categories
 	wf.verbinde(weiche, lesen, 3);
 	wf.verbinde(weiche, postfachPruefen, 1);
 	wf.verbinde(weiche, fehlerMeldung, 4);
+	wf.verbinde(weiche, alleLesen, 5);
+	wf.kette(alleLesen, berichtBauen, berichtTeams);
 	wf.kette(postfachPruefen, teamsPruefen, zustand, telegram);
 	wf.kette(fehlerMeldung, telegram);
 	wf.kette(faellig, aufteilen, einzeln);

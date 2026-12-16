@@ -12,15 +12,15 @@ const typ = (t) => wf.nodes.filter((n) => n.type === `n8n-nodes-base.${t}`);
 const http = typ('httpRequest');
 const tabellen = typ('dataTable');
 const codes = typ('code');
-const ausloeser = ['Neue Mail in Gesendete Elemente', 'Stündlich', 'Bei Einzelaufruf', 'Bei Fehler'];
+const ausloeser = ['Neue Mail in Gesendete Elemente', 'Stündlich', 'Bei Einzelaufruf', 'Bei Fehler', 'Wochenbericht'];
 
 // ================================================================ Teil 1: Aufbau
 test('Aufbau: Name mit IPS-Präfix', () => {
 	assert.equal(wf.name, 'IPS Angebotsüberwachung');
 });
 
-test('Aufbau: 44 Nodes, alle Namen eindeutig', () => {
-	assert.equal(wf.nodes.length, 44);
+test('Aufbau: 48 Nodes, alle Namen eindeutig', () => {
+	assert.equal(wf.nodes.length, 48);
 	assert.equal(new Set(wf.nodes.map((n) => n.name)).size, wf.nodes.length);
 });
 
@@ -28,13 +28,14 @@ test('Aufbau: Zeitzone Europe/Berlin', () => {
 	assert.equal(wf.settings.timezone, 'Europe/Berlin');
 });
 
-test('Aufbau: genau vier Auslöser der richtigen Art', () => {
+test('Aufbau: genau fünf Auslöser der richtigen Art', () => {
 	const t = wf.nodes.filter((n) => /Trigger$|trigger$/.test(n.type)).map((n) => [n.name, n.type]).sort();
 	assert.deepEqual(t, [
 		['Bei Einzelaufruf', 'n8n-nodes-base.executeWorkflowTrigger'],
 		['Bei Fehler', 'n8n-nodes-base.errorTrigger'],
 		['Neue Mail in Gesendete Elemente', 'n8n-nodes-base.microsoftOutlookTrigger'],
 		['Stündlich', 'n8n-nodes-base.scheduleTrigger'],
+		['Wochenbericht', 'n8n-nodes-base.scheduleTrigger'],
 	]);
 });
 
@@ -62,9 +63,9 @@ test('Aufbau: "Einzeln bearbeiten" ruft denselben Workflow je Eintrag auf und wa
 
 test('Aufbau: Weiche "Was ist zu tun?" mit Ausgängen in fester Reihenfolge', () => {
 	const r = h.node(wf, 'Was ist zu tun?').parameters.rules.values.map((v) => v.outputKey);
-	assert.deepEqual(r, ['einzeln', 'zeitplan', 'erfassen', 'nachfassen', 'fehler']);
+	assert.deepEqual(r, ['einzeln', 'zeitplan', 'erfassen', 'nachfassen', 'fehler', 'bericht']);
 	const c = wf.connections['Was ist zu tun?'].main.map((x) => x.map((y) => y.node));
-	assert.deepEqual(c, [['Einzeln bearbeiten'], ['Fällige Angebote lesen', 'Alte Einträge löschen', 'Postfach prüfen'], ['Gesendete Mail laden'], ['Angebot lesen'], ['Fehlermeldung bauen']]);
+	assert.deepEqual(c, [['Einzeln bearbeiten'], ['Fällige Angebote lesen', 'Alte Einträge löschen', 'Postfach prüfen'], ['Gesendete Mail laden'], ['Angebot lesen'], ['Fehlermeldung bauen'], ['Alle Angebote lesen']]);
 });
 
 test('Aufbau: Weiche "Antwort gekommen?" → speichern / nachfassen / unzustellbar', () => {

@@ -253,9 +253,10 @@ function datumText(iso, zone, sprache) {
 
 /**
  * Nachfass-Text (feste Vorlage, Sie/Du/Englisch), mit Signatur und KI-Hinweis über entwurf.zuHtml.
+ * zusatz (optional, nur IPS): eigener Absatz nach dem Hauptsatz, z. B. zur Gültigkeit des Angebots.
  * @returns {{ text: string, html: string }}
  */
-function nachfassText({ config, name, gesendet_am, zone, referenz, nr, entwurf }) {
+function nachfassText({ config, name, gesendet_am, zone, referenz, nr, entwurf, zusatz }) {
 	const n = entwurf.sichererName(name);
 	const z = zone || config.zeitzone || 'Europe/Berlin';
 	const datum = datumText(gesendet_am, z, config.sprache);
@@ -280,6 +281,7 @@ function nachfassText({ config, name, gesendet_am, zone, referenz, nr, entwurf }
 				: `wir wollten kurz nachfragen, ob Sie unser Angebot${datum ? ` vom ${datum}` : ''} erhalten haben. Haben Sie noch Fragen dazu, oder können wir noch etwas für Sie tun?`,
 			'', 'Wir freuen uns auf Ihre Rückmeldung.'];
 	}
+	if (text(zusatz).trim()) t.splice(3, 0, '', text(zusatz).trim());
 	const txt = t.join('\n');
 	return { text: txt, html: entwurf.zuHtml(txt, config, referenz) };
 }

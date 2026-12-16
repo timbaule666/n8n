@@ -34,6 +34,9 @@ const EINSTELLUNGEN = Object.freeze({
 	aufbewahrung_tage: 30,
 	teams: { team_id: '00000000-1111-2222-3333-444444444444', channel_id: '19:testkanal@thread.tacv2' },
 	telegram_chat_id: '123456789',
+	wochenbericht: true,
+	vor_ablauf_tage: 2,
+	grosse_angebote: { ab_betrag: 0, tage: 2 },
 	kategorien: {
 		offen: { name: 'Angebot offen', farbe: 'preset3' },
 		nachgefasst: { name: 'Angebot nachgefasst', farbe: 'preset1' },
