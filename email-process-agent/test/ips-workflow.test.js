@@ -12,15 +12,15 @@ const typ = (t) => wf.nodes.filter((n) => n.type === `n8n-nodes-base.${t}`);
 const http = typ('httpRequest');
 const tabellen = typ('dataTable');
 const codes = typ('code');
-const ausloeser = ['Neue Mail in Gesendete Elemente', 'Stündlich', 'Bei Einzelaufruf'];
+const ausloeser = ['Neue Mail in Gesendete Elemente', 'Stündlich', 'Bei Einzelaufruf', 'Bei Fehler'];
 
 // ================================================================ Teil 1: Aufbau
 test('Aufbau: Name mit IPS-Präfix', () => {
 	assert.equal(wf.name, 'IPS Angebotsüberwachung');
 });
 
-test('Aufbau: 38 Nodes, alle Namen eindeutig', () => {
-	assert.equal(wf.nodes.length, 38);
+test('Aufbau: 44 Nodes, alle Namen eindeutig', () => {
+	assert.equal(wf.nodes.length, 44);
 	assert.equal(new Set(wf.nodes.map((n) => n.name)).size, wf.nodes.length);
 });
 
@@ -28,10 +28,11 @@ test('Aufbau: Zeitzone Europe/Berlin', () => {
 	assert.equal(wf.settings.timezone, 'Europe/Berlin');
 });
 
-test('Aufbau: genau drei Auslöser der richtigen Art', () => {
+test('Aufbau: genau vier Auslöser der richtigen Art', () => {
 	const t = wf.nodes.filter((n) => /Trigger$|trigger$/.test(n.type)).map((n) => [n.name, n.type]).sort();
 	assert.deepEqual(t, [
 		['Bei Einzelaufruf', 'n8n-nodes-base.executeWorkflowTrigger'],
+		['Bei Fehler', 'n8n-nodes-base.errorTrigger'],
 		['Neue Mail in Gesendete Elemente', 'n8n-nodes-base.microsoftOutlookTrigger'],
 		['Stündlich', 'n8n-nodes-base.scheduleTrigger'],
 	]);
@@ -61,9 +62,9 @@ test('Aufbau: "Einzeln bearbeiten" ruft denselben Workflow je Eintrag auf und wa
 
 test('Aufbau: Weiche "Was ist zu tun?" mit Ausgängen in fester Reihenfolge', () => {
 	const r = h.node(wf, 'Was ist zu tun?').parameters.rules.values.map((v) => v.outputKey);
-	assert.deepEqual(r, ['einzeln', 'zeitplan', 'erfassen', 'nachfassen']);
+	assert.deepEqual(r, ['einzeln', 'zeitplan', 'erfassen', 'nachfassen', 'fehler']);
 	const c = wf.connections['Was ist zu tun?'].main.map((x) => x.map((y) => y.node));
-	assert.deepEqual(c, [['Einzeln bearbeiten'], ['Fällige Angebote lesen', 'Alte Einträge löschen'], ['Gesendete Mail laden'], ['Angebot lesen']]);
+	assert.deepEqual(c, [['Einzeln bearbeiten'], ['Fällige Angebote lesen', 'Alte Einträge löschen', 'Postfach prüfen'], ['Gesendete Mail laden'], ['Angebot lesen'], ['Fehlermeldung bauen']]);
 });
 
 test('Aufbau: Weiche "Antwort gekommen?" → speichern / nachfassen / unzustellbar', () => {
@@ -178,7 +179,7 @@ test('Tabelle: fällige Angebote = offen und faellig_am ≤ jetzt', () => {
 
 test('Datenschutz: keine echten Postfach-, Team- oder Kanal-Kennungen im Repo-Workflow', () => {
 	const s = JSON.stringify(h.node(wf, 'Einstellungen').parameters.jsCode.split('// ===== Ende Kunden-Einstellungen')[0]);
-	for (const p of ['<kunde>', '<postfach@ihre-domain.de>', '<team-id>', '<kanal-id>']) assert.ok(s.includes(p), p);
+	for (const p of ['<kunde>', '<postfach@ihre-domain.de>', '<team-id>', '<kanal-id>', '<chat-id>']) assert.ok(s.includes(p), p);
 	assert.ok(!/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(s), 'GUID im Kunden-Block');
 	assert.ok(!/19:[0-9a-f]{20,}@thread/i.test(s), 'Kanal-ID im Kunden-Block');
 });
@@ -214,7 +215,7 @@ test('Code: die eigene Kennung für Nachfass-Entwürfe ist überall dieselbe', (
 // ================================================================ Teil 2: Code-Nodes ausführen
 // ---------------------------------------------------------------- Einstellungen
 test('Einstellungen: unausgefüllte Vorlage bricht mit klarer Meldung ab', async () => {
-	await assert.rejects(h.code(wf, 'Einstellungen', []), /Einstellungen unvollständig: kunde_id, postfach, teams\.team_id, teams\.channel_id/);
+	await assert.rejects(h.code(wf, 'Einstellungen', []), /Einstellungen unvollständig: kunde_id, postfach, teams\.team_id, teams\.channel_id, telegram_chat_id/);
 });
 
 test('Einstellungen: Zeitplan-Lauf → weg "zeitplan"', async () => {

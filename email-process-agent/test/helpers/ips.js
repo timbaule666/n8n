@@ -32,6 +32,7 @@ const EINSTELLUNGEN = Object.freeze({
 	signatur: 'Mit freundlichen Grüßen\nIhr Team',
 	aufbewahrung_tage: 30,
 	teams: { team_id: '00000000-1111-2222-3333-444444444444', channel_id: '19:testkanal@thread.tacv2' },
+	telegram_chat_id: '123456789',
 	kategorien: {
 		offen: { name: 'Angebot offen', farbe: 'preset3' },
 		nachgefasst: { name: 'Angebot nachgefasst', farbe: 'preset1' },
@@ -62,12 +63,12 @@ function nodeRef(daten) {
  * @param daten     Ausgaben anderer Nodes für $('Name') (Objekt oder Liste von Objekten)
  * @param jsCode    optional abweichender Code (z. B. mit ausgefüllten Einstellungen)
  */
-async function code(wf, name, input, daten = {}, jsCode) {
+async function code(wf, name, input, daten = {}, jsCode, speicher = {}) {
 	const n = node(wf, name);
 	const items = (Array.isArray(input) ? input : [input]).filter((x) => x !== undefined).map((json) => ({ json }));
 	const $input = { first: () => items[0] || { json: {} }, all: () => items };
-	const fn = new Function('$input', '$', '$workflow', 'DateTime', 'require', `return (async () => {\n${jsCode || n.parameters.jsCode}\n})();`);
-	const out = await fn($input, nodeRef(daten), { id: 'test-workflow' }, DateTime, require);
+	const fn = new Function('$input', '$', '$workflow', 'DateTime', 'require', '$getWorkflowStaticData', `return (async () => {\n${jsCode || n.parameters.jsCode}\n})();`);
+	const out = await fn($input, nodeRef(daten), { id: 'test-workflow' }, DateTime, require, () => speicher);
 	return out.map((i) => i.json);
 }
 

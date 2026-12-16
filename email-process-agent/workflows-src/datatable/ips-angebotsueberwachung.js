@@ -24,6 +24,7 @@ const EINSTELLUNGEN = {
 	signatur: 'Mit freundlichen Grüßen\\nIhr Team',
 	aufbewahrung_tage: 30,                    // Einträge nach Abschluss so lange behalten
 	teams: { team_id: '<team-id>', channel_id: '<kanal-id>' },
+	telegram_chat_id: '<chat-id>',            // Telegram-Chat für Meldungen, wenn der Workflow hängt
 	kategorien: {
 		offen: { name: 'Angebot offen', farbe: 'preset3' },             // gelb
 		nachgefasst: { name: 'Angebot nachgefasst', farbe: 'preset1' }, // orange
@@ -54,8 +55,9 @@ module.exports = function () {
 	wf.notiz('Notiz Zweck', [-140, -760], [
 		'## IPS Angebotsüberwachung (je Kunde eine Kopie)',
 		'**Zweck:** Merkt sich jedes Angebot, das aus dem Postfach an jemanden außerhalb der Firma geht (nur das erste je Mailverlauf), markiert es in Outlook mit „Angebot offen“ und legt spätestens nach X Tagen ohne Antwort einen Nachfass-Entwurf als Antwort an die Empfänger an. Dazu eine Teams-Meldung mit Link zum Entwurf. Es wird nie automatisch gesendet.',
-		'**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. „IPS Angebotsüberwachung mueller-logistik“). 2) Im Node „Einstellungen“ nur den markierten Block ausfüllen. 3) Outlook-Credential im Trigger und in allen Graph-Nodes, Teams-Credential in „Teams-Meldung senden“ wählen. 4) Veröffentlichen. Die Tabelle ips_angebote teilen sich alle Kunden (Spalte kunde_id).',
+		'**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. „IPS Angebotsüberwachung mueller-logistik“). 2) Im Node „Einstellungen“ nur den markierten Block ausfüllen. 3) Outlook-Credential im Trigger und in allen Graph-Nodes, Teams-Credential in den Teams-Nodes, Telegram-Credential in „Telegram senden“ wählen. 4) Veröffentlichen. Die Tabelle ips_angebote teilen sich alle Kunden (Spalte kunde_id).',
 		'**Ablauf:** Neue Mail in „Gesendete Elemente“ → je Mail ein Einzelaufruf (erfassen): Angebot? → merken + Kategorie „Angebot offen“. Stündlich → fällige Angebote → je Angebot ein Einzelaufruf (nachfassen): Antwort von außerhalb der Firma seit dem Angebot (keine Abwesenheitsnotiz)? → „Angebot beantwortet“; Unzustellbar-Meldung → Teams-Hinweis, kein Nachfassen; schon selbst nachgefasst → Frist ab dieser Mail; sonst Entwurf + Teams + „Angebot nachgefasst“.',
+		'**Meldung an den Betreiber (Telegram):** Fehler im Ablauf (Error Trigger „Bei Fehler“ im selben Workflow), jede Stunde Prüfung von Postfach und Teams-Kanal und von Angeboten, die seit über einem Tag fällig sind. Gleiche Meldungen werden entprellt.',
 		'**Logik:** src/angebote.js (Erkennung, Fälligkeit in Kalendertagen innerhalb der Geschäftszeiten, Nachfass-Text, Teams-Text). Mails aus der eigenen Firma, Abwesenheitsnotizen und Unzustellbar-Meldungen zählen nie als Antwort.',
 	].join('\n'), { breite: 980, hoehe: 340 });
 
@@ -78,7 +80,8 @@ module.exports = function () {
 		['angebot_id', 'string'],
 		['jetzt', 'string'],
 	]);
-	const einstellungen = wf.code('Einstellungen', [240, -100], [], `
+	const beiFehler = wf.node('Bei Fehler', 'n8n-nodes-base.errorTrigger', [0, 300], {});
+	const einstellungen = wf.code('Einstellungen', [240, -100], ['ipsAlarm'], `
 ${EINSTELLUNGEN}
 
 const E = EINSTELLUNGEN;
@@ -89,11 +92,15 @@ if (!Number.isInteger(E.tage) || E.tage < 1 || E.tage > 30) fehler.push('tage (1
 if (!Number.isInteger(E.anzahl) || E.anzahl < 1 || E.anzahl > 3) fehler.push('anzahl (1–3)');
 if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(E.teams && E.teams.team_id))) fehler.push('teams.team_id');
 if (!/^19:.+@thread\\./.test(String(E.teams && E.teams.channel_id))) fehler.push('teams.channel_id');
+if (!/^-?\\d{5,20}$/.test(String(E.telegram_chat_id))) fehler.push('telegram_chat_id');
 for (const k of ['offen', 'nachgefasst', 'beantwortet']) if (!E.kategorien || !E.kategorien[k] || !String(E.kategorien[k].name || '').trim()) fehler.push('kategorien.' + k);
 if (fehler.length) throw new Error('Einstellungen unvollständig: ' + fehler.join(', '));
 const cfg = { ...E, postfach: E.postfach.toLowerCase(), ki_hinweistext: '', angebote: { aktiv: true, tage: E.tage, anzahl: E.anzahl } };
 const jetzt = new Date().toISOString();
 const lief = (n) => { try { return $(n).isExecuted; } catch (x) { return false; } };
+if (lief('Bei Fehler')) {
+	return [{ json: { weg: 'fehler', cfg, jetzt, fehler: ipsAlarm.fehlerLesen($('Bei Fehler').first().json) } }];
+}
 if (lief('Bei Einzelaufruf')) {
 	const e = $('Bei Einzelaufruf').first().json;
 	const j = e.jetzt && Number.isFinite(new Date(e.jetzt).getTime()) ? new Date(e.jetzt).toISOString() : jetzt;
@@ -107,7 +114,7 @@ return [{ json: { weg: 'zeitplan', cfg, jetzt } }];
 	const weiche = wf.node('Was ist zu tun?', 'n8n-nodes-base.switch', [460, -100], {
 		mode: 'rules',
 		rules: {
-			values: ['einzeln', 'zeitplan', 'erfassen', 'nachfassen'].map((w) => ({
+			values: ['einzeln', 'zeitplan', 'erfassen', 'nachfassen', 'fehler'].map((w) => ({
 				conditions: bedingungen([bedingung('={{ $json.weg }}', { type: 'string', operation: 'equals' }, w)]),
 				renameOutput: true,
 				outputKey: w,
@@ -144,6 +151,51 @@ return $input.all().map((i) => i.json).filter((z) => z && z.id !== undefined && 
 	const loeschen = wf.tabelle('Alte Einträge löschen', [680, -120], 'deleteRows', TABELLE, {
 		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['loeschen_ab', 'lt', "={{ $('Einstellungen').first().json.jetzt }}"]],
 	}, { alwaysOutputData: true, executeOnce: true, onError: 'continueRegularOutput' });
+
+	// ---------------------------------------------------------------- Zeitplan: hängt etwas? (Telegram an den Betreiber)
+	// Unter den anderen Zeitplan-Zweigen platziert: n8n (Ausführungsreihenfolge v1) arbeitet Zweige von oben nach unten ab,
+	// so sind die fälligen Angebote schon gelesen, wenn der Zustand geprüft wird.
+	const postfachPruefen = graph(wf, 'Postfach prüfen', [680, -10], 'GET', `=${GRAPH}/users/${P}/mailFolders/sentitems`,
+		{ query: { $select: 'id' }, node: { retryOnFail: false, executeOnce: true, alwaysOutputData: true } }, VOLL);
+	const teamsPruefen = wf.node('Teams prüfen', 'n8n-nodes-base.httpRequest', [900, -10], {
+		method: 'GET',
+		url: `=${GRAPH}/teams/{{ encodeURIComponent(${S}.teams.team_id) }}/channels/{{ encodeURIComponent(${S}.teams.channel_id) }}`,
+		authentication: 'predefinedCredentialType',
+		nodeCredentialType: 'microsoftTeamsOAuth2Api',
+		sendQuery: true,
+		specifyQuery: 'keypair',
+		queryParameters: { parameters: [{ name: '$select', value: 'id' }] },
+		options: { ...VOLL, timeout: 20000 },
+	}, { executeOnce: true, alwaysOutputData: true, onError: 'continueRegularOutput' });
+	const zustand = wf.code('Zustand prüfen', [1120, -10], ['ipsAlarm'], `
+const c = ${S};
+const lief = (n) => { try { return $(n).isExecuted; } catch (x) { return false; } };
+const faellige = lief('Fällige Angebote lesen') ? $('Fällige Angebote lesen').all().map((i) => i.json).filter((z) => z && z.id !== undefined) : [];
+const r = ipsAlarm.zustandPruefen({
+	kunde_id: c.kunde_id,
+	postfach_status: ($('Postfach prüfen').first().json || {}).statusCode,
+	teams_status: ($input.first().json || {}).statusCode,
+	faellige,
+	jetzt: $('Einstellungen').first().json.jetzt,
+	zone: c.zeitzone,
+	speicher: $getWorkflowStaticData('global'),
+});
+if (!r.text) return [];
+return [{ json: { chat_id: String(c.telegram_chat_id), text: r.text } }];
+`);
+	const fehlerMeldung = wf.code('Fehlermeldung bauen', [680, 760], ['ipsAlarm'], `
+const e = $('Einstellungen').first().json;
+const t = ipsAlarm.fehlerMeldung({ kunde_id: e.cfg.kunde_id, fehler: e.fehler, jetzt: e.jetzt, zone: e.cfg.zeitzone, speicher: $getWorkflowStaticData('global') });
+if (!t) return [];
+return [{ json: { chat_id: String(e.cfg.telegram_chat_id), text: t } }];
+`);
+	const telegram = wf.node('Telegram senden', 'n8n-nodes-base.telegram', [1340, -10], {
+		resource: 'message',
+		operation: 'sendMessage',
+		chatId: '={{ $json.chat_id }}',
+		text: '={{ $json.text }}',
+		additionalFields: { appendAttribution: false, disable_web_page_preview: true },
+	}, { onError: 'continueRegularOutput' });
 
 	// ---------------------------------------------------------------- erfassen: ist die gesendete Mail ein Angebot?
 	const mailLaden = graph(wf, 'Gesendete Mail laden', [680, 100], 'GET', `=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.graph_id) }}`, {
@@ -338,12 +390,17 @@ return mails.map((m) => ({ json: { graph_id: m.id, categories: [...(m.categories
 	wf.kette(gesendet, einstellungen);
 	wf.kette(stuendlich, einstellungen);
 	wf.kette(einzel, einstellungen);
+	wf.kette(beiFehler, einstellungen);
 	wf.kette(einstellungen, weiche);
 	wf.verbinde(weiche, einzeln, 0);
 	wf.verbinde(weiche, faellig, 1);
 	wf.verbinde(weiche, loeschen, 1);
 	wf.verbinde(weiche, mailLaden, 2);
 	wf.verbinde(weiche, lesen, 3);
+	wf.verbinde(weiche, postfachPruefen, 1);
+	wf.verbinde(weiche, fehlerMeldung, 4);
+	wf.kette(postfachPruefen, teamsPruefen, zustand, telegram);
+	wf.kette(fehlerMeldung, telegram);
 	wf.kette(faellig, aufteilen, einzeln);
 	wf.kette(mailLaden, anhaenge, gemerkte, pruefen, merken, katBestimmen);
 	wf.kette(lesen, vorbereiten, verlauf, antworten, entscheiden, antwortWeiche);
