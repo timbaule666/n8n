@@ -131,15 +131,20 @@ test('neueZeile, empfaengerLesen, entscheiden, nachNachfassen', () => {
 	assert.equal(weiter.faellig_am, '2026-12-20T11:00:00.000Z');
 });
 
-test('followUpKarteHtml: Wortlaut, Datum und Uhrzeit in der Zone des Kunden, tatsächliche Tage', () => {
-	const zeile = { gesendet_am: '2026-12-16T18:12:41Z', empfaenger: JSON.stringify({ an: [{ adresse: 'kunde@example.com', name: 'Max <b>M</b>' }], cc: [{ adresse: 'einkauf@example.com', name: '' }] }) };
-	const h = a.followUpKarteHtml({ zeile, zone: 'Europe/Berlin', jetzt: '2026-12-19T16:00:00Z', entwurf_link: 'https://outlook.office365.com/owa/?ItemID=x' });
-	assert.match(h, /^<b>Angebot unbeantwortet – Follow Up bereit zum Verschicken<\/b>/);
-	assert.match(h, /verschickt am 16\.12\.2026 um 19:12 Uhr und ist seit 3 Tagen unbeantwortet\./);
-	assert.match(h, /Empfänger: Max &lt;b&gt;M&lt;\/b&gt; &lt;kunde@example\.com&gt;, einkauf@example\.com/);
-	assert.match(h, /Der Follow Up Entwurf liegt bereit zum Bearbeiten und Versenden im Mailverlauf\./);
-	assert.match(h, /<a href="https:\/\/outlook/);
-	const kurz = a.followUpKarteHtml({ zeile, zone: 'Europe/Berlin', jetzt: '2026-12-16T18:20:00Z', entwurf_link: 'javascript:x' });
-	assert.match(kurz, /seit 1 Tag unbeantwortet/);
-	assert.doesNotMatch(kurz, /<a /);
+test('followUpKarte: Aufbau nach Vorgabe, Datum und Uhrzeit in der Zone des Kunden, tatsächliche Tage', () => {
+	const zeile = { gesendet_am: '2026-12-16T18:12:41Z', empfaenger: JSON.stringify({ an: [{ adresse: 'kunde@example.com', name: 'Max Muster' }], cc: [{ adresse: 'einkauf@example.com', name: '' }] }) };
+	const { karte, html } = a.followUpKarte({ zeile, zone: 'Europe/Berlin', jetzt: '2026-12-19T16:00:00Z', entwurf_link: 'https://outlook.office365.com/owa/?ItemID=x' });
+	const t = karte.body.map((b) => b.text);
+	assert.equal(t[0], 'Angebot unbeantwortet');
+	assert.equal(karte.body[0].color, 'attention');
+	assert.equal(t[1], 'Follow Up bereit zum Verschicken');
+	assert.equal(karte.body[1].size, 'medium');
+	assert.equal(t[2], 'Das Angebot wurde am 16.12.2026 um 19:12 Uhr verschickt und ist seit 3 Tagen unbeantwortet.');
+	assert.equal(t[3], 'Empfänger: Max Muster kunde@example.com, einkauf@example.com');
+	assert.equal(t[4], 'Der Follow Up Entwurf liegt bereit zum Bearbeiten und Versenden im Mailverlauf.');
+	assert.deepEqual(karte.actions.map((x) => x.title), ['Entwurf in Outlook öffnen']);
+	assert.match(html, /^<b>Angebot unbeantwortet<\/b>/);
+	const kurz = a.followUpKarte({ zeile, zone: 'Europe/Berlin', jetzt: '2026-12-16T18:20:00Z', entwurf_link: 'javascript:x' });
+	assert.match(kurz.karte.body[2].text, /seit 1 Tag unbeantwortet/);
+	assert.equal(kurz.karte.actions, undefined);
 });

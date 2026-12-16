@@ -1,7 +1,7 @@
 'use strict';
 // IPS Angebotsüberwachung: eigenständiger Einzel-Workflow (ohne Sub-Workflows des Agenten), je Kunde eine Kopie.
 // Gleiche Logik wie EPA-17/EPA-18/SW Angebot nachfassen (src/angebote.js), dazu Outlook-Kategorie und Teams-Meldung.
-const { Workflow, bedingung, bedingungen, codeDatei } = require('../../tools/lib/n8n');
+const { Workflow, bedingung, bedingungen } = require('../../tools/lib/n8n');
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const S = "$('Einstellungen').first().json.cfg";
@@ -10,14 +10,6 @@ const TABELLE = 'ips_angebote';
 // Eigene Mail-Eigenschaft für die Nachfass-Entwürfe: nach dem Senden nicht erneut als Angebot zählen.
 const PROP_IPS = 'String {00020329-0000-0000-C000-000000000046} Name IPS-Angebot-ID';
 const VOLL = { response: { response: { fullResponse: true, neverError: true, responseFormat: 'json' } } };
-
-// Adaptive Card aus HTML: dieselbe Umwandlung wie in der Postfach-Vorlage (Aktion teams_kanal).
-const HTML_ZU_KARTE = (() => {
-	const q = codeDatei('postfach-kanalmeldung-pruefen.js');
-	const ende = q.indexOf('\nconst e = $(');
-	if (!q.startsWith('// Wandelt') || ende < 0) throw new Error('htmlZuKarte nicht gefunden');
-	return q.slice(0, ende).trim();
-})();
 
 const EINSTELLUNGEN = `// ===== Kunden-Einstellungen: nur diesen Block je Kunde ändern =====
 const EINSTELLUNGEN = {
@@ -257,15 +249,11 @@ return [{ json: { html: t.html, an: an.length ? an : cc, cc: an.length ? cc : []
 		body: `={{ JSON.stringify({ toRecipients: $('Nachfass-Text bauen').first().json.an, ccRecipients: $('Nachfass-Text bauen').first().json.cc, body: { contentType: 'HTML', content: $('Nachfass-Text bauen').first().json.html }, singleValueExtendedProperties: [{ id: ${JSON.stringify(PROP_IPS)}, value: $('Angebot lesen').first().json.angebot_id }], ...(String(($('Angebot-Mail suchen').first().json.value || [{}])[0].subject || '').trim() ? {} : { subject: 'RE: Unser Angebot' }) }) }}`,
 	});
 	const meldung = wf.code('Meldung bauen', [2880, 520], ['angebote'], `
-${HTML_ZU_KARTE}
 const c = ${S};
 const z = $('Angebot lesen').first().json;
 const d = $input.first().json || {};
-const html = angebote.followUpKarteHtml({ zeile: z, zone: c.zeitzone, jetzt: $('Einstellungen').first().json.jetzt, entwurf_link: d.webLink });
-const k = htmlZuKarte(html);
-const payload = k
-	? { body: { contentType: 'html', content: '<attachment id="karte1"></attachment>' }, attachments: [{ id: 'karte1', contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: JSON.stringify(k) }] }
-	: { body: { contentType: 'html', content: html } };
+const k = angebote.followUpKarte({ zeile: z, zone: c.zeitzone, jetzt: $('Einstellungen').first().json.jetzt, entwurf_link: d.webLink });
+const payload = { body: { contentType: 'html', content: '<attachment id="karte1"></attachment>' }, attachments: [{ id: 'karte1', contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: JSON.stringify(k.karte) }] };
 return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payload, entwurf_id: d.id || '' } }];
 `);
 	const teams = wf.node('Teams-Meldung senden', 'n8n-nodes-base.httpRequest', [3100, 520], {

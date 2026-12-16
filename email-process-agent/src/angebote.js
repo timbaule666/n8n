@@ -218,30 +218,39 @@ function karteHtml({ zeile, zone, tage, nr, anzahl, entwurf_link, entwurf_ok }) 
 }
 
 /**
- * Teams-Text der IPS Angebotsüberwachung (Einzel-Workflow), Wortlaut nach Tims Vorgabe.
+ * Teams-Karte der IPS Angebotsüberwachung (Einzel-Workflow) als Adaptive Card, Aufbau nach Tims Vorgabe:
+ * „Angebot unbeantwortet“ rot, „Follow Up bereit zum Verschicken“ etwas größer, dann Versand, Empfänger, Hinweis, Knopf.
  * Tage = tatsächlich vergangene Tage seit dem Versand (gerundet, mindestens 1).
  */
-function followUpKarteHtml({ zeile, zone, jetzt, entwurf_link }) {
+function followUpKarte({ zeile, zone, jetzt, entwurf_link }) {
 	const z = zeile || {};
 	const tz = zone || 'Europe/Berlin';
 	const e = empfaengerLesen(z);
-	const wer = [...e.an, ...e.cc].map((r) => (r.name && r.name.toLowerCase() !== r.adresse ? `${esc(r.name)} &lt;${esc(r.adresse)}&gt;` : esc(r.adresse))).join(', ');
+	const wer = [...e.an, ...e.cc].map((r) => (r.name && r.name.toLowerCase() !== r.adresse ? `${r.name} ${r.adresse}` : r.adresse)).join(', ');
 	const g = new Date(z.gesendet_am);
 	const ok = Number.isFinite(g.getTime());
 	const datum = ok ? new Intl.DateTimeFormat('de-DE', { timeZone: tz, day: '2-digit', month: '2-digit', year: 'numeric' }).format(g) : '–';
 	const uhr = ok ? new Intl.DateTimeFormat('de-DE', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(g) : '–';
 	const tage = ok ? Math.max(1, Math.round((new Date(jetzt || Date.now()).getTime() - g.getTime()) / TAG_MS)) : 1;
-	let html = [
-		'<b>Angebot unbeantwortet – Follow Up bereit zum Verschicken</b>',
-		'',
-		`Das Angebot wurde verschickt am ${esc(datum)} um ${esc(uhr)} Uhr und ist seit ${tage} Tag${tage === 1 ? '' : 'en'} unbeantwortet.`,
-		'',
+	const zeilen = [
+		`Das Angebot wurde am ${datum} um ${uhr} Uhr verschickt und ist seit ${tage} Tag${tage === 1 ? '' : 'en'} unbeantwortet.`,
 		`Empfänger: ${wer || '–'}`,
-		'',
 		'Der Follow Up Entwurf liegt bereit zum Bearbeiten und Versenden im Mailverlauf.',
-	].join('<br>');
-	if (/^https:\/\//.test(text(entwurf_link))) html += `<br><br><a href="${esc(entwurf_link)}">Entwurf in Outlook öffnen</a>`;
-	return html;
+	];
+	const karte = {
+		type: 'AdaptiveCard',
+		$schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+		version: '1.4',
+		body: [
+			{ type: 'TextBlock', text: 'Angebot unbeantwortet', weight: 'bolder', size: 'medium', color: 'attention', wrap: true },
+			{ type: 'TextBlock', text: 'Follow Up bereit zum Verschicken', size: 'medium', spacing: 'None', wrap: true },
+			...zeilen.map((t) => ({ type: 'TextBlock', text: t, wrap: true, spacing: 'Medium' })),
+		],
+	};
+	const link = text(entwurf_link);
+	if (/^https:\/\//.test(link)) karte.actions = [{ type: 'Action.OpenUrl', title: 'Entwurf in Outlook öffnen', url: link, style: 'positive' }];
+	const html = ['<b>Angebot unbeantwortet</b>', 'Follow Up bereit zum Verschicken', '', ...zeilen.map(esc)].join('<br>') + (karte.actions ? `<br><a href="${esc(link)}">Entwurf in Outlook öffnen</a>` : '');
+	return { karte, html };
 }
 
 /** Zeile für epa_angebote beim Erfassen. Gespeichert werden Kennungen, Zeiten, Empfänger und Betreff – kein Mailtext. */
@@ -293,4 +302,4 @@ function abschluss(jetzt, aufbewahrung_tage) {
 	return { erledigt_am: j.toISOString(), loeschen_ab: new Date(j.getTime() + tage * TAG_MS).toISOString() };
 }
 
-module.exports = { STATUS, istAngebot, istAgentenMail, externeEmpfaenger, faelligAm, erfassungPruefen, antwortErhalten, datumText, nachfassText, empfaengerLesen, karteHtml, followUpKarteHtml, neueZeile, entscheiden, nachNachfassen, abschluss };
+module.exports = { STATUS, istAngebot, istAgentenMail, externeEmpfaenger, faelligAm, erfassungPruefen, antwortErhalten, datumText, nachfassText, empfaengerLesen, karteHtml, followUpKarte, neueZeile, entscheiden, nachNachfassen, abschluss };
