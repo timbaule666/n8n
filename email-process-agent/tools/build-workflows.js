@@ -47,6 +47,8 @@ const M2 = [
 	['epa-17-angebot-erfassen', 'EPA-17_Angebot_erfassen.json'],
 	['sw-angebot-nachfassen', 'EPA_SW_Angebot_nachfassen.json'],
 	['epa-18-angebote-nachfassen', 'EPA-18_Angebote_nachfassen.json'],
+	// Eigenständiger Einzel-Workflow (je Kunde kopieren): Angebotsüberwachung ohne den Agenten
+	['ips-angebotsueberwachung', 'IPS_Angebotsueberwachung.json'],
 	// Teams-Kanäle je Meldungsart, Log-Karte, PLZ-Verzeichnis
 	['sw-plz-nachschlagen', 'EPA_SW_PLZ_nachschlagen.json'],
 	['sw-log-karte', 'EPA_SW_Log-Karte.json'],

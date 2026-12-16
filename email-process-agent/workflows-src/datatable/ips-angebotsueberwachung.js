@@ -1,0 +1,342 @@
+'use strict';
+// IPS Angebotsüberwachung: eigenständiger Einzel-Workflow (ohne Sub-Workflows des Agenten), je Kunde eine Kopie.
+// Gleiche Logik wie EPA-17/EPA-18/SW Angebot nachfassen (src/angebote.js), dazu Outlook-Kategorie und Teams-Meldung.
+const { Workflow, bedingung, bedingungen, codeDatei } = require('../../tools/lib/n8n');
+
+const GRAPH = 'https://graph.microsoft.com/v1.0';
+const S = "$('Einstellungen').first().json.cfg";
+const P = `{{ encodeURIComponent(${S}.postfach) }}`;
+const TABELLE = 'ips_angebote';
+// Eigene Mail-Eigenschaft für die Nachfass-Entwürfe: nach dem Senden nicht erneut als Angebot zählen.
+const PROP_IPS = 'String {00020329-0000-0000-C000-000000000046} Name IPS-Angebot-ID';
+const VOLL = { response: { response: { fullResponse: true, neverError: true, responseFormat: 'json' } } };
+
+// Adaptive Card aus HTML: dieselbe Umwandlung wie in der Postfach-Vorlage (Aktion teams_kanal).
+const HTML_ZU_KARTE = (() => {
+	const q = codeDatei('postfach-kanalmeldung-pruefen.js');
+	const ende = q.indexOf('\nconst e = $(');
+	if (!q.startsWith('// Wandelt') || ende < 0) throw new Error('htmlZuKarte nicht gefunden');
+	return q.slice(0, ende).trim();
+})();
+
+const EINSTELLUNGEN = `// ===== Kunden-Einstellungen: nur diesen Block je Kunde ändern =====
+const EINSTELLUNGEN = {
+	kunde_id: '<kunde>',                      // Kürzel, z. B. 'mueller-logistik'
+	postfach: '<postfach@ihre-domain.de>',    // überwachtes Postfach
+	tage: 3,                                  // spätestens nach X Tagen ohne Antwort nachfassen (1–30)
+	anzahl: 1,                                // Nachfass-Entwürfe je Angebot (1–3)
+	zeitzone: 'Europe/Berlin',
+	geschaeftszeiten: { tage: [1, 2, 3, 4, 5], von: '08:00', bis: '17:00' }, // Nachfass-Termin nie außerhalb von/bis
+	sprache: 'de',                            // 'de' oder 'en'
+	anrede_stil: 'Sie',                       // 'Sie' oder 'Du'
+	signatur: 'Mit freundlichen Grüßen\\nIhr Team',
+	aufbewahrung_tage: 30,                    // Einträge nach Abschluss so lange behalten
+	teams: { team_id: '<team-id>', channel_id: '<kanal-id>' },
+	kategorien: {
+		offen: { name: 'Angebot offen', farbe: 'preset3' },             // gelb
+		nachgefasst: { name: 'Angebot nachgefasst', farbe: 'preset1' }, // orange
+		beantwortet: { name: 'Angebot beantwortet', farbe: 'preset4' }, // grün
+	},
+};
+// ===== Ende Kunden-Einstellungen =====`;
+
+function graph(wf, name, pos, methode, url, extra = {}, optionen = {}) {
+	const p = { method: methode, url, authentication: 'predefinedCredentialType', nodeCredentialType: 'microsoftOutlookOAuth2Api', options: optionen };
+	if (extra.query) {
+		p.sendQuery = true;
+		p.specifyQuery = 'keypair';
+		p.queryParameters = { parameters: Object.entries(extra.query).map(([name, value]) => ({ name, value })) };
+	}
+	if (extra.body) {
+		p.sendBody = true;
+		p.specifyBody = 'json';
+		p.jsonBody = extra.body;
+	}
+	return wf.node(name, 'n8n-nodes-base.httpRequest', pos, p, { ...Workflow.retry(), ...(extra.node || {}) });
+}
+
+module.exports = function () {
+	const wf = new Workflow('IPS Angebotsüberwachung');
+	wf.settings.timezone = 'Europe/Berlin';
+
+	wf.notiz('Notiz Zweck', [-140, -760], [
+		'## IPS Angebotsüberwachung (je Kunde eine Kopie)',
+		'**Zweck:** Merkt sich jedes Angebot, das aus dem Postfach an jemanden außerhalb der Firma geht (nur das erste je Mailverlauf), markiert es in Outlook mit „Angebot offen“ und legt spätestens nach X Tagen ohne Antwort einen Nachfass-Entwurf als Antwort an die Empfänger an. Dazu eine Teams-Meldung mit Link zum Entwurf. Es wird nie automatisch gesendet.',
+		'**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. „IPS Angebotsüberwachung mueller-logistik“). 2) Im Node „Einstellungen“ nur den markierten Block ausfüllen. 3) Outlook-Credential im Trigger und in allen Graph-Nodes, Teams-Credential in „Teams-Meldung senden“ wählen. 4) Veröffentlichen. Die Tabelle ips_angebote teilen sich alle Kunden (Spalte kunde_id).',
+		'**Ablauf:** Neue Mail in „Gesendete Elemente“ → je Mail ein Einzelaufruf (erfassen): Angebot? → merken + Kategorie „Angebot offen“. Stündlich → fällige Angebote → je Angebot ein Einzelaufruf (nachfassen): Antwort im Verlauf oder von einem Empfänger seit dem Angebot? → „Angebot beantwortet“; sonst Entwurf + Teams + „Angebot nachgefasst“.',
+		'**Logik:** src/angebote.js (Erkennung, Fälligkeit in Kalendertagen innerhalb der Geschäftszeiten, Nachfass-Text, Teams-Text). Mails aus dem eigenen Postfach zählen nie als Antwort.',
+	].join('\n'), { breite: 980, hoehe: 340 });
+
+	// ---------------------------------------------------------------- Auslöser und Einstellungen
+	const gesendet = wf.node('Neue Mail in Gesendete Elemente', 'n8n-nodes-base.microsoftOutlookTrigger', [0, -300], {
+		pollTimes: { item: [{ mode: 'everyMinute' }] },
+		authentication: 'microsoftOutlookOAuth2Api',
+		event: 'messageReceived',
+		output: 'fields',
+		fields: ['receivedDateTime'],
+		filters: { foldersToInclude: ['sentitems'], readStatus: 'both' },
+		options: {},
+	});
+	const stuendlich = wf.node('Stündlich', 'n8n-nodes-base.scheduleTrigger', [0, -100], {
+		rule: { interval: [{ field: 'cronExpression', expression: '20 6-19 * * *' }] },
+	});
+	const einzel = wf.trigger('Bei Einzelaufruf', [0, 100], [
+		['aktion', 'string'],
+		['graph_id', 'string'],
+		['angebot_id', 'string'],
+		['jetzt', 'string'],
+	]);
+	const einstellungen = wf.code('Einstellungen', [240, -100], [], `
+${EINSTELLUNGEN}
+
+const E = EINSTELLUNGEN;
+const fehler = [];
+if (!/^[a-z0-9][a-z0-9_-]{1,40}$/i.test(String(E.kunde_id))) fehler.push('kunde_id');
+if (!/^[^@<>\\s]+@[^@<>\\s]+\\.[A-Za-z]{2,}$/.test(String(E.postfach))) fehler.push('postfach');
+if (!Number.isInteger(E.tage) || E.tage < 1 || E.tage > 30) fehler.push('tage (1–30)');
+if (!Number.isInteger(E.anzahl) || E.anzahl < 1 || E.anzahl > 3) fehler.push('anzahl (1–3)');
+if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(E.teams && E.teams.team_id))) fehler.push('teams.team_id');
+if (!/^19:.+@thread\\./.test(String(E.teams && E.teams.channel_id))) fehler.push('teams.channel_id');
+for (const k of ['offen', 'nachgefasst', 'beantwortet']) if (!E.kategorien || !E.kategorien[k] || !String(E.kategorien[k].name || '').trim()) fehler.push('kategorien.' + k);
+if (fehler.length) throw new Error('Einstellungen unvollständig: ' + fehler.join(', '));
+const cfg = { ...E, postfach: E.postfach.toLowerCase(), ki_hinweistext: '', angebote: { aktiv: true, tage: E.tage, anzahl: E.anzahl } };
+const jetzt = new Date().toISOString();
+const lief = (n) => { try { return $(n).isExecuted; } catch (x) { return false; } };
+if (lief('Bei Einzelaufruf')) {
+	const e = $('Bei Einzelaufruf').first().json;
+	const j = e.jetzt && Number.isFinite(new Date(e.jetzt).getTime()) ? new Date(e.jetzt).toISOString() : jetzt;
+	return [{ json: { weg: e.aktion === 'nachfassen' ? 'nachfassen' : 'erfassen', cfg, graph_id: String(e.graph_id || ''), angebot_id: String(e.angebot_id || ''), jetzt: j } }];
+}
+if (lief('Neue Mail in Gesendete Elemente')) {
+	return $input.all().filter((i) => i.json && i.json.id).map((i) => ({ json: { weg: 'einzeln', cfg, aktion: 'erfassen', graph_id: i.json.id, angebot_id: '', jetzt } }));
+}
+return [{ json: { weg: 'zeitplan', cfg, jetzt } }];
+`);
+	const weiche = wf.node('Was ist zu tun?', 'n8n-nodes-base.switch', [460, -100], {
+		mode: 'rules',
+		rules: {
+			values: ['einzeln', 'zeitplan', 'erfassen', 'nachfassen'].map((w) => ({
+				conditions: bedingungen([bedingung('={{ $json.weg }}', { type: 'string', operation: 'equals' }, w)]),
+				renameOutput: true,
+				outputKey: w,
+			})),
+		},
+		options: {},
+	});
+	const einzeln = wf.node('Einzeln bearbeiten', 'n8n-nodes-base.executeWorkflow', [1120, -400], {
+		workflowId: { __rl: true, mode: 'id', value: '={{ $workflow.id }}' },
+		workflowInputs: {
+			mappingMode: 'defineBelow',
+			value: { aktion: '={{ $json.aktion }}', graph_id: '={{ $json.graph_id }}', angebot_id: '={{ $json.angebot_id }}', jetzt: '={{ $json.jetzt }}' },
+			matchingColumns: [],
+			schema: ['aktion', 'graph_id', 'angebot_id', 'jetzt'].map((n) => ({ id: n, displayName: n, required: false, defaultMatch: false, display: true, canBeUsedToMatch: true, type: 'string', removed: false })),
+			attemptToConvertTypes: false,
+			convertFieldsToString: false,
+		},
+		mode: 'each',
+		options: { waitForSubWorkflow: true },
+	}, { onError: 'continueRegularOutput' });
+
+	// ---------------------------------------------------------------- Zeitplan: fällige Angebote, Aufräumen
+	const faellig = wf.tabelle('Fällige Angebote lesen', [680, -260], 'get', TABELLE, {
+		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['status', 'eq', 'offen'], ['faellig_am', 'lte', "={{ $('Einstellungen').first().json.jetzt }}"]],
+		alle: true,
+	}, { alwaysOutputData: true, executeOnce: true });
+	const aufteilen = wf.code('Fällige aufteilen', [900, -260], [], `
+const jetzt = $('Einstellungen').first().json.jetzt;
+// Höchstens 50 je Lauf, der Rest kommt im nächsten Lauf.
+return $input.all().map((i) => i.json).filter((z) => z && z.id !== undefined && z.angebot_id)
+	.sort((a, b) => String(a.faellig_am).localeCompare(String(b.faellig_am))).slice(0, 50)
+	.map((z) => ({ json: { aktion: 'nachfassen', graph_id: '', angebot_id: z.angebot_id, jetzt } }));
+`);
+	const loeschen = wf.tabelle('Alte Einträge löschen', [680, -120], 'deleteRows', TABELLE, {
+		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['loeschen_ab', 'lt', "={{ $('Einstellungen').first().json.jetzt }}"]],
+	}, { alwaysOutputData: true, executeOnce: true, onError: 'continueRegularOutput' });
+
+	// ---------------------------------------------------------------- erfassen: ist die gesendete Mail ein Angebot?
+	const mailLaden = graph(wf, 'Gesendete Mail laden', [680, 100], 'GET', `=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.graph_id) }}`, {
+		query: { $select: 'id,internetMessageId,conversationId,subject,uniqueBody,toRecipients,ccRecipients,sentDateTime,isDraft,hasAttachments', $expand: `singleValueExtendedProperties($filter=id eq '${PROP_IPS}')` },
+	});
+	const anhaenge = graph(wf, 'Anhänge auflisten', [900, 100], 'GET', `=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.id) }}/attachments`,
+		{ query: { $select: 'name', $top: '50' }, node: { onError: 'continueRegularOutput', alwaysOutputData: true } });
+	const gemerkte = wf.tabelle('Gemerkte Angebote lesen', [1120, 100], 'get', TABELLE, {
+		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['conversation_id', 'eq', "={{ $('Gesendete Mail laden').first().json.conversationId || '__kein_verlauf__' }}"]],
+	}, { alwaysOutputData: true, executeOnce: true });
+	const pruefen = wf.code('Angebot prüfen', [1340, 100], ['angebote'], `
+const c = ${S};
+const mail = $('Gesendete Mail laden').first().json;
+const a = $('Anhänge auflisten').first().json || {};
+const anhaenge = (a.value || []).map((x) => ({ name: String(x.name || '') }));
+const vorhandene = $input.all().map((i) => i.json).filter((z) => z && z.id !== undefined);
+const p = angebote.erfassungPruefen({ angebote: c.angebote, postfach: c.postfach, mail, anhaenge, vorhandene, propId: ${JSON.stringify(PROP_IPS)} });
+// Kein Angebot (oder schon gemerkt, vom Workflow selbst, nur intern): hier endet der Lauf.
+if (!p.erfassen) return [];
+return [{ json: angebote.neueZeile({ kunde_id: c.kunde_id, mail, empfaenger: p.empfaenger, angebote: c.angebote, cfg: c, angebot_id: 'A-' + require('crypto').randomUUID() }) }];
+`);
+	const merken = wf.tabelle('Angebot merken', [1560, 100], 'insert', TABELLE);
+
+	// ---------------------------------------------------------------- nachfassen: kam eine Antwort?
+	const lesen = wf.tabelle('Angebot lesen', [680, 400], 'get', TABELLE, {
+		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['angebot_id', 'eq', "={{ $json.angebot_id || '__kein_angebot__' }}"]],
+	}, { alwaysOutputData: true });
+	const vorbereiten = wf.code('Antwortsuche vorbereiten', [900, 400], ['angebote'], `
+const z = $input.first().json || {};
+if (z.id === undefined || z.status !== 'offen') return [];
+const e = angebote.empfaengerLesen(z);
+const q = (s) => String(s || '').replace(/'/g, "''");
+const seit = new Date(z.gesendet_am).toISOString();
+const absender = [...e.an, ...e.cc].map((r) => String(r.adresse || '').toLowerCase()).filter((x) => /^[^@\\s']+@[^@\\s']+$/.test(x)).slice(0, 10);
+const von = absender.length ? absender.map((x) => "from/emailAddress/address eq '" + q(x) + "'").join(' or ') : "from/emailAddress/address eq 'niemand@example.invalid'";
+return [{ json: { filter_verlauf: "conversationId eq '" + q(z.conversation_id) + "'", filter_absender: 'receivedDateTime ge ' + seit + ' and (' + von + ')' } }];
+`);
+	const verlauf = graph(wf, 'Verlauf lesen', [1120, 400], 'GET', `=${GRAPH}/users/${P}/messages`, {
+		query: { $filter: '={{ $json.filter_verlauf }}', $select: 'from,receivedDateTime,isDraft', $top: '100' },
+		node: { retryOnFail: false },
+	}, VOLL);
+	const antworten = graph(wf, 'Empfänger-Antworten lesen', [1340, 400], 'GET', `=${GRAPH}/users/${P}/messages`, {
+		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_absender }}", $select: 'from,receivedDateTime,isDraft', $top: '50' },
+		node: { retryOnFail: false, executeOnce: true },
+	}, VOLL);
+	const entscheiden = wf.code('Entscheiden', [1560, 400], ['angebote'], `
+const c = ${S};
+const z = $('Angebot lesen').first().json;
+const jetzt = $('Einstellungen').first().json.jetzt;
+const lesen = (r) => (Number(r && r.statusCode) === 200 && r.body && Array.isArray(r.body.value) ? r.body.value : null);
+const v = lesen($('Verlauf lesen').first().json);
+// Verlauf nicht lesbar: lieber nichts tun als ungeprüft nachfassen; der nächste Lauf versucht es erneut.
+if (!v) return [];
+const a = lesen($input.first().json) || [];
+// Mails aus dem eigenen Postfach (Exchange-interne Absenderadresse ohne @) zählen nie als Antwort.
+const fremd = [...v, ...a].filter((m) => String((m.from && m.from.emailAddress && m.from.emailAddress.address) || '').includes('@'));
+const beantwortet = angebote.antwortErhalten(fremd, c.postfach, z.gesendet_am);
+const d = angebote.entscheiden({ zeile: z, angebote: c.angebote, jetzt, beantwortet });
+if (d.weg === 'beantwortet') return [{ json: { weg: 'abschliessen', grund: d.grund, aenderung: { status: angebote.STATUS.BEANTWORTET, grund: d.grund, ...angebote.abschluss(jetzt, c.aufbewahrung_tage) } } }];
+if (d.weg === 'nachfassen') return [{ json: { weg: 'nachfassen', grund: d.grund, nr: Number(z.nachfass_nr || 0) + 1 } }];
+return [];
+`);
+	const antwortWeiche = wf.node('Antwort gekommen?', 'n8n-nodes-base.switch', [1780, 400], {
+		mode: 'rules',
+		rules: {
+			values: ['abschliessen', 'nachfassen'].map((w) => ({
+				conditions: bedingungen([bedingung('={{ $json.weg }}', { type: 'string', operation: 'equals' }, w)]),
+				renameOutput: true,
+				outputKey: w,
+			})),
+		},
+		options: {},
+	});
+
+	// ---------------------------------------------------------------- beantwortet
+	const abschlussDaten = wf.code('Abschluss (Daten)', [2000, 300], [], `
+return [{ json: $('Entscheiden').first().json.aenderung }];
+`);
+	const abschluss = wf.tabelle('Angebot abschließen', [2220, 300], 'update', TABELLE, {
+		bedingungen: [['id', 'eq', "={{ $('Angebot lesen').first().json.id }}"], ['status', 'eq', 'offen']],
+	});
+
+	// ---------------------------------------------------------------- nachfassen: Entwurf, Teams, fortschreiben
+	const textBauen = wf.code('Nachfass-Text bauen', [2000, 520], ['angebote', 'entwurf'], `
+const c = ${S};
+const z = $('Angebot lesen').first().json;
+const e = angebote.empfaengerLesen(z);
+const erster = e.an[0] || e.cc[0] || {};
+const t = angebote.nachfassText({ config: c, name: erster.name || '', gesendet_am: z.gesendet_am, zone: c.zeitzone, referenz: '', nr: $('Entscheiden').first().json.nr, entwurf });
+const liste = (x) => x.map((r) => String(r.adresse || '').trim().toLowerCase()).filter((a) => /^[^@\\s]+@[^@\\s]+\\.[a-z]{2,}$/i.test(a)).slice(0, 20).map((a) => ({ emailAddress: { address: a } }));
+const an = liste(e.an);
+const cc = liste(e.cc);
+if (!an.length && !cc.length) throw new Error('Keine Empfänger für den Nachfass-Entwurf (Angebot ' + z.angebot_id + ')');
+return [{ json: { html: t.html, an: an.length ? an : cc, cc: an.length ? cc : [] } }];
+`);
+	const mailSuchen = graph(wf, 'Angebot-Mail suchen', [2220, 520], 'GET', `=${GRAPH}/users/${P}/messages`, {
+		query: { $filter: "=internetMessageId eq '{{ String($('Angebot lesen').first().json.angebot_message_id).replace(/'/g, \"''\") }}'", $select: 'id,subject', $top: '2' },
+	});
+	const antwortAnlegen = graph(wf, 'Nachfass-Antwort anlegen', [2440, 520], 'POST',
+		`=${GRAPH}/users/${P}/messages/{{ encodeURIComponent(($json.value && $json.value[0] && $json.value[0].id) || 'angebot-nicht-gefunden') }}/createReply`,
+		{ body: '={}', node: { retryOnFail: false } });
+	const befuellen = graph(wf, 'Nachfass-Entwurf befüllen', [2660, 520], 'PATCH', `=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.id) }}`, {
+		body: `={{ JSON.stringify({ toRecipients: $('Nachfass-Text bauen').first().json.an, ccRecipients: $('Nachfass-Text bauen').first().json.cc, body: { contentType: 'HTML', content: $('Nachfass-Text bauen').first().json.html }, singleValueExtendedProperties: [{ id: ${JSON.stringify(PROP_IPS)}, value: $('Angebot lesen').first().json.angebot_id }], ...(String(($('Angebot-Mail suchen').first().json.value || [{}])[0].subject || '').trim() ? {} : { subject: 'RE: Unser Angebot' }) }) }}`,
+	});
+	const meldung = wf.code('Meldung bauen', [2880, 520], ['angebote'], `
+${HTML_ZU_KARTE}
+const c = ${S};
+const z = $('Angebot lesen').first().json;
+const d = $input.first().json || {};
+const html = angebote.karteHtml({ zeile: z, zone: c.zeitzone, tage: c.angebote.tage, nr: $('Entscheiden').first().json.nr, anzahl: c.angebote.anzahl, entwurf_link: d.webLink, entwurf_ok: Boolean(d.id) });
+const k = htmlZuKarte(html);
+const payload = k
+	? { body: { contentType: 'html', content: '<attachment id="karte1"></attachment>' }, attachments: [{ id: 'karte1', contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: JSON.stringify(k) }] }
+	: { body: { contentType: 'html', content: html } };
+return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payload, entwurf_id: d.id || '' } }];
+`);
+	const teams = wf.node('Teams-Meldung senden', 'n8n-nodes-base.httpRequest', [3100, 520], {
+		method: 'POST',
+		url: `=${GRAPH}/teams/{{ encodeURIComponent($json.team_id) }}/channels/{{ encodeURIComponent($json.channel_id) }}/messages`,
+		authentication: 'predefinedCredentialType',
+		nodeCredentialType: 'microsoftTeamsOAuth2Api',
+		sendBody: true,
+		specifyBody: 'json',
+		jsonBody: '={{ JSON.stringify($json.payload) }}',
+		options: { ...VOLL, timeout: 20000 },
+	}, { onError: 'continueRegularOutput', alwaysOutputData: true });
+	const fortDaten = wf.code('Fortschreiben (Daten)', [3320, 520], ['angebote'], `
+const c = ${S};
+const z = $('Angebot lesen').first().json;
+const t = $input.first().json || {};
+const teamsOk = Number(t.statusCode) === 201;
+// Der Entwurf liegt im Postfach; die Runde zählt auch, wenn Teams nicht erreichbar war (kein stündlicher Neuversuch).
+return [{ json: { ...angebote.nachNachfassen({ zeile: z, angebote: c.angebote, cfg: c, jetzt: $('Einstellungen').first().json.jetzt, entwurf_id: $('Meldung bauen').first().json.entwurf_id, aufbewahrung_tage: c.aufbewahrung_tage }), grund: teamsOk ? '' : 'teams_fehlgeschlagen' } }];
+`);
+	const fort = wf.tabelle('Angebot fortschreiben', [3540, 520], 'update', TABELLE, {
+		bedingungen: [['id', 'eq', "={{ $('Angebot lesen').first().json.id }}"], ['status', 'eq', 'offen']],
+	});
+
+	// ---------------------------------------------------------------- Outlook-Kategorie am Angebot (Komfort, stört nie)
+	const katBestimmen = wf.code('Kategorie bestimmen', [3760, 100], [], `
+const c = ${S};
+const lief = (n) => { try { return $(n).isExecuted; } catch (x) { return false; } };
+let art = null;
+let mid = '';
+if (lief('Angebot merken')) { art = 'offen'; mid = $('Angebot prüfen').first().json.angebot_message_id; }
+else if (lief('Angebot fortschreiben')) { art = 'nachgefasst'; mid = $('Angebot lesen').first().json.angebot_message_id; }
+else if (lief('Angebot abschließen')) { art = 'beantwortet'; mid = $('Angebot lesen').first().json.angebot_message_id; }
+if (!art || !mid) return [];
+const k = c.kategorien;
+return [{ json: { name: k[art].name, farbe: k[art].farbe || 'preset7', alle: ['offen', 'nachgefasst', 'beantwortet'].map((x) => k[x].name), internet_message_id: mid } }];
+`);
+	// Legt die Kategorie in der Kategorienliste des Postfachs an; gibt es sie schon, antwortet Microsoft mit einem Fehler, der ignoriert wird.
+	const katAnlegen = graph(wf, 'Kategorie anlegen', [3980, 100], 'POST', `=${GRAPH}/users/${P}/outlook/masterCategories`,
+		{ body: "={{ JSON.stringify({ displayName: $json.name, color: $json.farbe }) }}", node: { retryOnFail: false } }, VOLL);
+	const katSuchen = graph(wf, 'Angebot-Mail für Kategorie suchen', [4200, 100], 'GET', `=${GRAPH}/users/${P}/messages`, {
+		query: { $filter: "=internetMessageId eq '{{ String($('Kategorie bestimmen').first().json.internet_message_id).replace(/'/g, \"''\") }}'", $select: 'id,categories', $top: '2' },
+		node: { retryOnFail: false },
+	}, VOLL);
+	const katBerechnen = wf.code('Kategorien berechnen', [4420, 100], [], `
+const k = $('Kategorie bestimmen').first().json;
+const r = $input.first().json || {};
+const mails = Number(r.statusCode) === 200 && r.body && Array.isArray(r.body.value) ? r.body.value : [];
+// Eigene Angebots-Kategorien ersetzen, andere Kategorien des Mitarbeiters bleiben.
+return mails.map((m) => ({ json: { graph_id: m.id, categories: [...(m.categories || []).filter((x) => !k.alle.includes(x)), k.name] } }));
+`);
+	const katSetzen = graph(wf, 'Kategorie setzen', [4640, 100], 'PATCH', `=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.graph_id) }}`,
+		{ body: '={{ JSON.stringify({ categories: $json.categories }) }}', node: { retryOnFail: false } }, VOLL);
+
+	// ---------------------------------------------------------------- Verbindungen
+	wf.kette(gesendet, einstellungen);
+	wf.kette(stuendlich, einstellungen);
+	wf.kette(einzel, einstellungen);
+	wf.kette(einstellungen, weiche);
+	wf.verbinde(weiche, einzeln, 0);
+	wf.verbinde(weiche, faellig, 1);
+	wf.verbinde(weiche, loeschen, 1);
+	wf.verbinde(weiche, mailLaden, 2);
+	wf.verbinde(weiche, lesen, 3);
+	wf.kette(faellig, aufteilen, einzeln);
+	wf.kette(mailLaden, anhaenge, gemerkte, pruefen, merken, katBestimmen);
+	wf.kette(lesen, vorbereiten, verlauf, antworten, entscheiden, antwortWeiche);
+	wf.verbinde(antwortWeiche, abschlussDaten, 0);
+	wf.verbinde(antwortWeiche, textBauen, 1);
+	wf.kette(abschlussDaten, abschluss, katBestimmen);
+	wf.kette(textBauen, mailSuchen, antwortAnlegen, befuellen, meldung, teams, fortDaten, fort, katBestimmen);
+	wf.kette(katBestimmen, katAnlegen, katSuchen, katBerechnen, katSetzen);
+	return wf;
+};

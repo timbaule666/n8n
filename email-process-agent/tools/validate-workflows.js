@@ -32,7 +32,7 @@ function pruefeWorkflow(json, alleNamen) {
 		}
 		if (n.type === 'n8n-nodes-base.dataTable') {
 			const t = n.parameters.dataTableId;
-			if (!t || t.mode !== 'name' || !/^epa_[a-z_]+$/.test(t.value)) fehler.push(`${n.name}: Data Table muss per Name (epa_…) referenziert sein`);
+			if (!t || t.mode !== 'name' || !/^(epa|ips)_[a-z_]+$/.test(t.value)) fehler.push(`${n.name}: Data Table muss per Name (epa_… oder ips_…) referenziert sein`);
 			if (['update', 'upsert', 'deleteRows'].includes(n.parameters.operation) && !(n.parameters.filters && n.parameters.filters.conditions.length)) fehler.push(`${n.name}: ${n.parameters.operation} ohne Bedingung`);
 			if (n.parameters.operation === 'deleteRows' && n.parameters.matchType !== 'allConditions') fehler.push(`${n.name}: Löschen nur mit "alle Bedingungen"`);
 		}
