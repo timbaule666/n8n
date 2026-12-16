@@ -261,7 +261,7 @@ ${HTML_ZU_KARTE}
 const c = ${S};
 const z = $('Angebot lesen').first().json;
 const d = $input.first().json || {};
-const html = angebote.karteHtml({ zeile: z, zone: c.zeitzone, tage: c.angebote.tage, nr: $('Entscheiden').first().json.nr, anzahl: c.angebote.anzahl, entwurf_link: d.webLink, entwurf_ok: Boolean(d.id) });
+const html = angebote.followUpKarteHtml({ zeile: z, zone: c.zeitzone, jetzt: $('Einstellungen').first().json.jetzt, entwurf_link: d.webLink });
 const k = htmlZuKarte(html);
 const payload = k
 	? { body: { contentType: 'html', content: '<attachment id="karte1"></attachment>' }, attachments: [{ id: 'karte1', contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: JSON.stringify(k) }] }

@@ -217,6 +217,33 @@ function karteHtml({ zeile, zone, tage, nr, anzahl, entwurf_link, entwurf_ok }) 
 	return html;
 }
 
+/**
+ * Teams-Text der IPS Angebotsüberwachung (Einzel-Workflow), Wortlaut nach Tims Vorgabe.
+ * Tage = tatsächlich vergangene Tage seit dem Versand (gerundet, mindestens 1).
+ */
+function followUpKarteHtml({ zeile, zone, jetzt, entwurf_link }) {
+	const z = zeile || {};
+	const tz = zone || 'Europe/Berlin';
+	const e = empfaengerLesen(z);
+	const wer = [...e.an, ...e.cc].map((r) => (r.name && r.name.toLowerCase() !== r.adresse ? `${esc(r.name)} &lt;${esc(r.adresse)}&gt;` : esc(r.adresse))).join(', ');
+	const g = new Date(z.gesendet_am);
+	const ok = Number.isFinite(g.getTime());
+	const datum = ok ? new Intl.DateTimeFormat('de-DE', { timeZone: tz, day: '2-digit', month: '2-digit', year: 'numeric' }).format(g) : '–';
+	const uhr = ok ? new Intl.DateTimeFormat('de-DE', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(g) : '–';
+	const tage = ok ? Math.max(1, Math.round((new Date(jetzt || Date.now()).getTime() - g.getTime()) / TAG_MS)) : 1;
+	let html = [
+		'<b>Angebot unbeantwortet – Follow Up bereit zum Verschicken</b>',
+		'',
+		`Das Angebot wurde verschickt am ${esc(datum)} um ${esc(uhr)} Uhr und ist seit ${tage} Tag${tage === 1 ? '' : 'en'} unbeantwortet.`,
+		'',
+		`Empfänger: ${wer || '–'}`,
+		'',
+		'Der Follow Up Entwurf liegt bereit zum Bearbeiten und Versenden im Mailverlauf.',
+	].join('<br>');
+	if (/^https:\/\//.test(text(entwurf_link))) html += `<br><br><a href="${esc(entwurf_link)}">Entwurf in Outlook öffnen</a>`;
+	return html;
+}
+
 /** Zeile für epa_angebote beim Erfassen. Gespeichert werden Kennungen, Zeiten, Empfänger und Betreff – kein Mailtext. */
 function neueZeile({ kunde_id, mail, empfaenger, angebote, cfg, angebot_id }) {
 	const gesendet = new Date(mail.sentDateTime || mail.receivedDateTime || Date.now()).toISOString();
@@ -266,4 +293,4 @@ function abschluss(jetzt, aufbewahrung_tage) {
 	return { erledigt_am: j.toISOString(), loeschen_ab: new Date(j.getTime() + tage * TAG_MS).toISOString() };
 }
 
-module.exports = { STATUS, istAngebot, istAgentenMail, externeEmpfaenger, faelligAm, erfassungPruefen, antwortErhalten, datumText, nachfassText, empfaengerLesen, karteHtml, neueZeile, entscheiden, nachNachfassen, abschluss };
+module.exports = { STATUS, istAngebot, istAgentenMail, externeEmpfaenger, faelligAm, erfassungPruefen, antwortErhalten, datumText, nachfassText, empfaengerLesen, karteHtml, followUpKarteHtml, neueZeile, entscheiden, nachNachfassen, abschluss };
