@@ -56,12 +56,19 @@ function entprellen(speicher, schluessel, jetzt, sperreStunden) {
 	return true;
 }
 
+/** Erste Zeile jeder Meldung: der Kundenname, damit klar ist, von welchem Kunden sie kommt. */
+function kundeZeile(kunde_name, kunde_id) {
+	const n = text(kunde_name).replace(/\s+/g, ' ').trim().slice(0, 80) || text(kunde_id).trim() || 'Unbekannter Kunde';
+	return `🏢 ${n}`;
+}
+
 /** Telegram-Text für einen Fehler im Ablauf (oder null, wenn entprellt). */
-function fehlerMeldung({ kunde_id, fehler, jetzt, zone, speicher }) {
+function fehlerMeldung({ kunde_name, kunde_id, fehler, jetzt, zone, speicher }) {
 	const f = fehler || {};
 	if (!entprellen(speicher, `fehler|${f.node}|${f.meldung}`, jetzt, FEHLER_SPERRE_STUNDEN)) return null;
 	const zeilen = [
-		`⚠️ IPS Angebotsüberwachung (${text(kunde_id) || '?'})`,
+		kundeZeile(kunde_name, kunde_id),
+		`⚠️ IPS Angebotsüberwachung${kunde_id ? ` (${text(kunde_id)})` : ''}`,
 		f.art === 'ausloeser' ? 'Ein Auslöser ist fehlgeschlagen.' : 'Ein Lauf ist mit Fehler abgebrochen.',
 		f.node ? `Schritt: ${f.node}` : null,
 		`Fehler: ${f.meldung || 'unbekannt'}`,
@@ -78,7 +85,7 @@ function fehlerMeldung({ kunde_id, fehler, jetzt, zone, speicher }) {
  * @param p.teams_status    HTTP-Status der Abfrage des Teams-Kanals
  * @returns {{ probleme: string[], text: string|null }} text = zu sendende Meldung oder null
  */
-function zustandPruefen({ kunde_id, postfach_status, teams_status, jetzt, zone, speicher }) {
+function zustandPruefen({ kunde_name, kunde_id, postfach_status, teams_status, jetzt, zone, speicher }) {
 	const s = speicher || {};
 	const j = new Date(jetzt).getTime();
 	const probleme = [];
@@ -86,19 +93,20 @@ function zustandPruefen({ kunde_id, postfach_status, teams_status, jetzt, zone, 
 	if (p !== 200) probleme.push(p === 401 || p === 403 ? `Outlook-Postfach: Anmeldung abgelaufen oder keine Berechtigung (HTTP ${p}). Bitte das Outlook-Credential neu verbinden.` : `Outlook-Postfach nicht erreichbar (HTTP ${Number.isFinite(p) && p ? p : 'keine Antwort'}).`);
 	const t = Number(teams_status);
 	if (t !== 200) probleme.push(t === 401 || t === 403 ? `Teams-Kanal: Anmeldung abgelaufen oder keine Berechtigung (HTTP ${t}). Bitte das Teams-Credential neu verbinden.` : `Teams-Kanal nicht erreichbar (HTTP ${Number.isFinite(t) && t ? t : 'keine Antwort'}).`);
-	const kopf = `IPS Angebotsüberwachung (${text(kunde_id) || '?'})`;
+	const kunde = kundeZeile(kunde_name, kunde_id);
+	const kopf = `IPS Angebotsüberwachung${kunde_id ? ` (${text(kunde_id)})` : ''}`;
 	const schluessel = probleme.join('|');
 	const vorher = text(s.ips_zustand);
 	if (!probleme.length) {
 		s.ips_zustand = '';
-		if (vorher) return { probleme, text: `✅ ${kopf}\nWieder in Ordnung: Postfach und Teams erreichbar.` };
+		if (vorher) return { probleme, text: `${kunde}\n✅ ${kopf}\nWieder in Ordnung: Postfach und Teams erreichbar.` };
 		return { probleme, text: null };
 	}
 	s.ips_zustand = schluessel;
 	if (vorher === schluessel && !entprellen(s, `zustand|${schluessel}`, jetzt, ZUSTAND_SPERRE_STUNDEN)) return { probleme, text: null };
 	if (vorher !== schluessel) entprellen(s, `zustand|${schluessel}`, jetzt, 0);
-	const zeilen = [`⚠️ ${kopf}`, ...probleme.map((x) => `• ${x}`), `Zeit: ${zeitText(jetzt, zone)} Uhr`, 'Solange das Problem besteht, kommt diese Meldung einmal am Tag.'];
+	const zeilen = [kunde, `⚠️ ${kopf}`, ...probleme.map((x) => `• ${x}`), `Zeit: ${zeitText(jetzt, zone)} Uhr`, 'Solange das Problem besteht, kommt diese Meldung einmal am Tag.'];
 	return { probleme, text: zeilen.join('\n').slice(0, MAX_TEXT) };
 }
 
-module.exports = { FEHLER_SPERRE_STUNDEN, ZUSTAND_SPERRE_STUNDEN, maskieren, fehlerLesen, entprellen, fehlerMeldung, zustandPruefen };
+module.exports = { FEHLER_SPERRE_STUNDEN, ZUSTAND_SPERRE_STUNDEN, maskieren, kundeZeile, fehlerLesen, entprellen, fehlerMeldung, zustandPruefen };

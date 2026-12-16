@@ -13,6 +13,7 @@ const VOLL = { response: { response: { fullResponse: true, neverError: true, res
 
 const EINSTELLUNGEN = `// ===== Kunden-Einstellungen: nur diesen Block je Kunde ändern =====
 const EINSTELLUNGEN = {
+	kunde_name: '<Kundenname>',               // steht ganz oben in jeder Telegram-Meldung, z. B. 'Müller Logistik GmbH'
 	kunde_id: '<kunde>',                      // Kürzel, z. B. 'mueller-logistik'
 	postfach: '<postfach@ihre-domain.de>',    // überwachtes Postfach
 	tage: 3,                                  // spätestens nach X Tagen ohne Antwort nachfassen (1–30)
@@ -55,7 +56,7 @@ module.exports = function () {
 	wf.notiz('Notiz Zweck', [-140, -760], [
 		'## IPS Angebotsüberwachung (je Kunde eine Kopie)',
 		'**Zweck:** Merkt sich jedes Angebot, das aus dem Postfach an jemanden außerhalb der Firma geht (nur das erste je Mailverlauf), markiert es in Outlook mit „Angebot offen“ und legt spätestens nach X Tagen ohne Antwort einen Nachfass-Entwurf als Antwort an die Empfänger an. Dazu eine Teams-Meldung mit Link zum Entwurf. Es wird nie automatisch gesendet.',
-		'**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. „IPS Angebotsüberwachung mueller-logistik“). 2) Im Node „Einstellungen“ nur den markierten Block ausfüllen. 3) Outlook-Credential im Trigger und in allen Graph-Nodes, Teams-Credential in den Teams-Nodes, Telegram-Credential in „Telegram senden“ wählen. 4) Veröffentlichen. Die Tabelle ips_angebote teilen sich alle Kunden (Spalte kunde_id).',
+		'**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. „IPS Angebotsüberwachung mueller-logistik“). 2) Im Node „Einstellungen“ nur den markierten Block ausfüllen (kunde_name steht ganz oben in jeder Telegram-Meldung). 3) Outlook-Credential im Trigger und in allen Graph-Nodes, Teams-Credential in den Teams-Nodes, Telegram-Credential in „Telegram senden“ wählen. 4) Veröffentlichen. Die Tabelle ips_angebote teilen sich alle Kunden (Spalte kunde_id).',
 		'**Ablauf:** Neue Mail in „Gesendete Elemente“ → je Mail ein Einzelaufruf (erfassen): Angebot? → merken + Kategorie „Angebot offen“. Stündlich → fällige Angebote → je Angebot ein Einzelaufruf (nachfassen): Antwort von außerhalb der Firma seit dem Angebot (keine Abwesenheitsnotiz)? → „Angebot beantwortet“; Unzustellbar-Meldung → Teams-Hinweis, kein Nachfassen; schon selbst nachgefasst → Frist ab dieser Mail; sonst Entwurf + Teams + „Angebot nachgefasst“.',
 		'**Meldung an den Betreiber (Telegram):** Fehler im Ablauf (Error Trigger „Bei Fehler“ im selben Workflow), jede Stunde Prüfung, ob Postfach und Teams-Kanal erreichbar sind (Zugang abgelaufen?). Nur technische Fehler, keine Meldungen zu Angeboten. Gleiche Meldungen werden entprellt.',
 		'**Logik:** src/angebote.js (Erkennung, Fälligkeit in Kalendertagen innerhalb der Geschäftszeiten, Nachfass-Text, Teams-Text). Mails aus der eigenen Firma, Abwesenheitsnotizen und Unzustellbar-Meldungen zählen nie als Antwort.',
@@ -86,6 +87,7 @@ ${EINSTELLUNGEN}
 
 const E = EINSTELLUNGEN;
 const fehler = [];
+if (!String(E.kunde_name || '').trim() || /[<>]/.test(String(E.kunde_name)) || String(E.kunde_name).length > 80) fehler.push('kunde_name');
 if (!/^[a-z0-9][a-z0-9_-]{1,40}$/i.test(String(E.kunde_id))) fehler.push('kunde_id');
 if (!/^[^@<>\\s]+@[^@<>\\s]+\\.[A-Za-z]{2,}$/.test(String(E.postfach))) fehler.push('postfach');
 if (!Number.isInteger(E.tage) || E.tage < 1 || E.tage > 30) fehler.push('tage (1–30)');
@@ -171,6 +173,7 @@ return $input.all().map((i) => i.json).filter((z) => z && z.id !== undefined && 
 const c = ${S};
 const lief = (n) => { try { return $(n).isExecuted; } catch (x) { return false; } };
 const r = ipsAlarm.zustandPruefen({
+	kunde_name: c.kunde_name,
 	kunde_id: c.kunde_id,
 	postfach_status: ($('Postfach prüfen').first().json || {}).statusCode,
 	teams_status: ($input.first().json || {}).statusCode,
@@ -183,7 +186,7 @@ return [{ json: { chat_id: String(c.telegram_chat_id), text: r.text } }];
 `);
 	const fehlerMeldung = wf.code('Fehlermeldung bauen', [680, 760], ['ipsAlarm'], `
 const e = $('Einstellungen').first().json;
-const t = ipsAlarm.fehlerMeldung({ kunde_id: e.cfg.kunde_id, fehler: e.fehler, jetzt: e.jetzt, zone: e.cfg.zeitzone, speicher: $getWorkflowStaticData('global') });
+const t = ipsAlarm.fehlerMeldung({ kunde_name: e.cfg.kunde_name, kunde_id: e.cfg.kunde_id, fehler: e.fehler, jetzt: e.jetzt, zone: e.cfg.zeitzone, speicher: $getWorkflowStaticData('global') });
 if (!t) return [];
 return [{ json: { chat_id: String(e.cfg.telegram_chat_id), text: t } }];
 `);

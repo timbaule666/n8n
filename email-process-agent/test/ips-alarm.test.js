@@ -9,7 +9,7 @@ const wf = h.workflow();
 const JETZT = '2026-12-17T10:00:00.000Z';
 const STUNDE = 3600000;
 const vor = (stunden) => new Date(new Date(JETZT).getTime() - stunden * STUNDE).toISOString();
-const zustand = (extra = {}, speicher = {}) => al.zustandPruefen({ kunde_id: 'test-kunde', postfach_status: 200, teams_status: 200, faellige: [], jetzt: JETZT, zone: 'Europe/Berlin', speicher, ...extra });
+const zustand = (extra = {}, speicher = {}) => al.zustandPruefen({ kunde_name: 'Testkunde GmbH', kunde_id: 'test-kunde', postfach_status: 200, teams_status: 200, faellige: [], jetzt: JETZT, zone: 'Europe/Berlin', speicher, ...extra });
 
 // ---------------------------------------------------------------- maskieren
 const MASKEN = [
@@ -75,8 +75,8 @@ test('Fehler lesen: Beschreibung statt Meldung wird genommen', () => {
 const FEHLER = { art: 'ausfuehrung', node: 'Verlauf lesen', meldung: 'HTTP 401', url: 'https://x.app.n8n.cloud/e/1', execution_id: '1' };
 
 test('Fehlermeldung: Text mit Kunde, Schritt, Fehler, Zeit und Link', () => {
-	const t = al.fehlerMeldung({ kunde_id: 'test-kunde', fehler: FEHLER, jetzt: JETZT, zone: 'Europe/Berlin', speicher: {} });
-	assert.ok(t.startsWith('⚠️ IPS Angebotsüberwachung (test-kunde)'));
+	const t = al.fehlerMeldung({ kunde_name: 'Testkunde GmbH', kunde_id: 'test-kunde', fehler: FEHLER, jetzt: JETZT, zone: 'Europe/Berlin', speicher: {} });
+	assert.ok(t.startsWith('🏢 Testkunde GmbH\n⚠️ IPS Angebotsüberwachung (test-kunde)'), t);
 	assert.ok(t.includes('Ein Lauf ist mit Fehler abgebrochen.'));
 	assert.ok(t.includes('Schritt: Verlauf lesen'));
 	assert.ok(t.includes('Fehler: HTTP 401'));
@@ -147,7 +147,7 @@ for (const [p, t, erwartet] of STATUS) {
 		const r = zustand({ postfach_status: p, teams_status: t });
 		assert.equal(r.probleme.length, 1);
 		assert.ok(r.probleme[0].startsWith(erwartet), r.probleme[0]);
-		assert.ok(r.text.startsWith('⚠️ IPS Angebotsüberwachung (test-kunde)'));
+		assert.ok(r.text.startsWith('🏢 Testkunde GmbH\n⚠️ IPS Angebotsüberwachung (test-kunde)'), r.text);
 	});
 }
 
@@ -179,7 +179,7 @@ test('Zustand: nach einem Problem kommt einmal "wieder in Ordnung"', () => {
 	const s = {};
 	zustand({ postfach_status: 401 }, s);
 	const r = zustand({}, s);
-	assert.ok(r.text.startsWith('✅ IPS Angebotsüberwachung (test-kunde)'));
+	assert.ok(r.text.startsWith('🏢 Testkunde GmbH\n✅ IPS Angebotsüberwachung (test-kunde)'), r.text);
 	assert.ok(r.text.includes('Wieder in Ordnung'));
 	assert.equal(zustand({}, s).text, null);
 });
@@ -195,6 +195,23 @@ test('Zustand: ohne Speicher wird trotzdem gemeldet', () => {
 test('Konstanten: Fehler-Sperre 6 h, Zustand-Sperre 24 h, keine Hänger-Prüfung', () => {
 	assert.deepEqual([al.FEHLER_SPERRE_STUNDEN, al.ZUSTAND_SPERRE_STUNDEN], [6, 24]);
 	assert.equal(al.HAENGER_STUNDEN, undefined);
+});
+
+test('Kundenname: steht immer in der ersten Zeile', () => {
+	assert.equal(al.kundeZeile('Müller Logistik GmbH', 'mueller'), '🏢 Müller Logistik GmbH');
+	assert.equal(al.fehlerMeldung({ kunde_name: 'Müller Logistik GmbH', kunde_id: 'mueller', fehler: FEHLER, jetzt: JETZT, speicher: {} }).split('\n')[0], '🏢 Müller Logistik GmbH');
+	assert.equal(al.zustandPruefen({ kunde_name: 'Müller Logistik GmbH', kunde_id: 'mueller', postfach_status: 401, teams_status: 200, jetzt: JETZT }).text.split('\n')[0], '🏢 Müller Logistik GmbH');
+});
+
+test('Kundenname: ohne Namen → Kürzel, ohne beides → "Unbekannter Kunde"', () => {
+	assert.equal(al.kundeZeile('', 'mueller'), '🏢 mueller');
+	assert.equal(al.kundeZeile('  ', ''), '🏢 Unbekannter Kunde');
+	assert.equal(al.kundeZeile(undefined, undefined), '🏢 Unbekannter Kunde');
+});
+
+test('Kundenname: Zeilenumbrüche werden entfernt, Länge begrenzt', () => {
+	assert.equal(al.kundeZeile('Müller\nLogistik', 'm'), '🏢 Müller Logistik');
+	assert.equal(al.kundeZeile('x'.repeat(200), 'm').length, 2 + 1 + 80);
 });
 
 // ================================================================ im Workflow
@@ -271,6 +288,7 @@ test('Fehlermeldung bauen: Text und Chat-ID aus den Einstellungen', async () => 
 	const e = { ...h.einst(JETZT), weg: 'fehler', fehler: FEHLER };
 	const [o] = await h.code(wf, 'Fehlermeldung bauen', [e], { Einstellungen: e });
 	assert.equal(o.chat_id, '123456789');
+	assert.equal(o.text.split('\n')[0], '🏢 Testkunde GmbH');
 	assert.ok(o.text.includes('Schritt: Verlauf lesen'));
 });
 
@@ -290,6 +308,7 @@ test('Zustand prüfen (Node): alles erreichbar → nichts', async () => {
 test('Zustand prüfen (Node): Outlook-Anmeldung abgelaufen → Telegram-Text', async () => {
 	const [o] = await h.code(wf, 'Zustand prüfen', [{ statusCode: 200 }], zDaten(401));
 	assert.equal(o.chat_id, '123456789');
+	assert.ok(o.text.startsWith('🏢 Testkunde GmbH\n'), o.text);
 	assert.ok(o.text.includes('Outlook-Postfach: Anmeldung abgelaufen'));
 });
 

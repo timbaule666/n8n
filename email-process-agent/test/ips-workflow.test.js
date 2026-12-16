@@ -179,7 +179,7 @@ test('Tabelle: fällige Angebote = offen und faellig_am ≤ jetzt', () => {
 
 test('Datenschutz: keine echten Postfach-, Team- oder Kanal-Kennungen im Repo-Workflow', () => {
 	const s = JSON.stringify(h.node(wf, 'Einstellungen').parameters.jsCode.split('// ===== Ende Kunden-Einstellungen')[0]);
-	for (const p of ['<kunde>', '<postfach@ihre-domain.de>', '<team-id>', '<kanal-id>', '<chat-id>']) assert.ok(s.includes(p), p);
+	for (const p of ['<Kundenname>', '<kunde>', '<postfach@ihre-domain.de>', '<team-id>', '<kanal-id>', '<chat-id>']) assert.ok(s.includes(p), p);
 	assert.ok(!/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(s), 'GUID im Kunden-Block');
 	assert.ok(!/19:[0-9a-f]{20,}@thread/i.test(s), 'Kanal-ID im Kunden-Block');
 });
@@ -215,7 +215,7 @@ test('Code: die eigene Kennung für Nachfass-Entwürfe ist überall dieselbe', (
 // ================================================================ Teil 2: Code-Nodes ausführen
 // ---------------------------------------------------------------- Einstellungen
 test('Einstellungen: unausgefüllte Vorlage bricht mit klarer Meldung ab', async () => {
-	await assert.rejects(h.code(wf, 'Einstellungen', []), /Einstellungen unvollständig: kunde_id, postfach, teams\.team_id, teams\.channel_id, telegram_chat_id/);
+	await assert.rejects(h.code(wf, 'Einstellungen', []), /Einstellungen unvollständig: kunde_name, kunde_id, postfach, teams\.team_id, teams\.channel_id, telegram_chat_id/);
 });
 
 test('Einstellungen: Zeitplan-Lauf → weg "zeitplan"', async () => {
@@ -266,6 +266,11 @@ test('Einstellungen: neue gesendete Mails → je Mail ein Einzelaufruf "erfassen
 });
 
 const FALSCH = [
+	['kunde_name leer', { kunde_name: '' }, 'kunde_name'],
+	['kunde_name fehlt', { kunde_name: undefined }, 'kunde_name'],
+	['kunde_name nur Leerzeichen', { kunde_name: '   ' }, 'kunde_name'],
+	['kunde_name ist noch der Platzhalter', { kunde_name: '<Kundenname>' }, 'kunde_name'],
+	['kunde_name zu lang', { kunde_name: 'x'.repeat(81) }, 'kunde_name'],
 	['kunde_id leer', { kunde_id: '' }, 'kunde_id'],
 	['kunde_id zu kurz', { kunde_id: 'a' }, 'kunde_id'],
 	['kunde_id mit Leerzeichen', { kunde_id: 'mueller logistik' }, 'kunde_id'],

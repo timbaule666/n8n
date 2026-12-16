@@ -21,6 +21,7 @@ function node(wf, name) {
 
 /** Gültige Test-Einstellungen (erfunden). */
 const EINSTELLUNGEN = Object.freeze({
+	kunde_name: 'Testkunde GmbH',
 	kunde_id: 'test-kunde',
 	postfach: 'Angebote@Firma.de',
 	tage: 3,
