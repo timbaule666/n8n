@@ -57,7 +57,7 @@ module.exports = function () {
 		'**Zweck:** Merkt sich jedes Angebot, das aus dem Postfach an jemanden außerhalb der Firma geht (nur das erste je Mailverlauf), markiert es in Outlook mit „Angebot offen“ und legt spätestens nach X Tagen ohne Antwort einen Nachfass-Entwurf als Antwort an die Empfänger an. Dazu eine Teams-Meldung mit Link zum Entwurf. Es wird nie automatisch gesendet.',
 		'**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. „IPS Angebotsüberwachung mueller-logistik“). 2) Im Node „Einstellungen“ nur den markierten Block ausfüllen. 3) Outlook-Credential im Trigger und in allen Graph-Nodes, Teams-Credential in den Teams-Nodes, Telegram-Credential in „Telegram senden“ wählen. 4) Veröffentlichen. Die Tabelle ips_angebote teilen sich alle Kunden (Spalte kunde_id).',
 		'**Ablauf:** Neue Mail in „Gesendete Elemente“ → je Mail ein Einzelaufruf (erfassen): Angebot? → merken + Kategorie „Angebot offen“. Stündlich → fällige Angebote → je Angebot ein Einzelaufruf (nachfassen): Antwort von außerhalb der Firma seit dem Angebot (keine Abwesenheitsnotiz)? → „Angebot beantwortet“; Unzustellbar-Meldung → Teams-Hinweis, kein Nachfassen; schon selbst nachgefasst → Frist ab dieser Mail; sonst Entwurf + Teams + „Angebot nachgefasst“.',
-		'**Meldung an den Betreiber (Telegram):** Fehler im Ablauf (Error Trigger „Bei Fehler“ im selben Workflow), jede Stunde Prüfung von Postfach und Teams-Kanal und von Angeboten, die seit über einem Tag fällig sind. Gleiche Meldungen werden entprellt.',
+		'**Meldung an den Betreiber (Telegram):** Fehler im Ablauf (Error Trigger „Bei Fehler“ im selben Workflow), jede Stunde Prüfung, ob Postfach und Teams-Kanal erreichbar sind (Zugang abgelaufen?). Nur technische Fehler, keine Meldungen zu Angeboten. Gleiche Meldungen werden entprellt.',
 		'**Logik:** src/angebote.js (Erkennung, Fälligkeit in Kalendertagen innerhalb der Geschäftszeiten, Nachfass-Text, Teams-Text). Mails aus der eigenen Firma, Abwesenheitsnotizen und Unzustellbar-Meldungen zählen nie als Antwort.',
 	].join('\n'), { breite: 980, hoehe: 340 });
 
@@ -170,12 +170,10 @@ return $input.all().map((i) => i.json).filter((z) => z && z.id !== undefined && 
 	const zustand = wf.code('Zustand prüfen', [1120, -10], ['ipsAlarm'], `
 const c = ${S};
 const lief = (n) => { try { return $(n).isExecuted; } catch (x) { return false; } };
-const faellige = lief('Fällige Angebote lesen') ? $('Fällige Angebote lesen').all().map((i) => i.json).filter((z) => z && z.id !== undefined) : [];
 const r = ipsAlarm.zustandPruefen({
 	kunde_id: c.kunde_id,
 	postfach_status: ($('Postfach prüfen').first().json || {}).statusCode,
 	teams_status: ($input.first().json || {}).statusCode,
-	faellige,
 	jetzt: $('Einstellungen').first().json.jetzt,
 	zone: c.zeitzone,
 	speicher: $getWorkflowStaticData('global'),

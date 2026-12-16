@@ -157,19 +157,8 @@ test('Zustand: beide nicht erreichbar → zwei Punkte in einer Meldung', () => {
 	assert.equal((r.text.match(/^• /gm) || []).length, 2);
 });
 
-const HAENGER = [
-	[[25], 0], [[27], 1], [[30, 48], 2], [[1, 2, 3], 0], [[100], 1],
-];
-for (const [stunden, anzahl] of HAENGER) {
-	test(`Zustand: fällige Angebote seit ${stunden.join('/')} h → ${anzahl} hängend`, () => {
-		const r = zustand({ faellige: stunden.map((s, i) => ({ angebot_id: `A-${i}`, faellig_am: vor(s) })) });
-		if (anzahl === 0) assert.equal(r.text, null);
-		else assert.ok(r.probleme[0].startsWith(`${anzahl} Angebot${anzahl === 1 ? ' ist' : 'e sind'} seit über einem Tag fällig`), r.probleme[0]);
-	});
-}
-
-test('Zustand: Zeilen ohne angebot_id oder ohne Datum zählen nicht als hängend', () => {
-	assert.equal(zustand({ faellige: [{ faellig_am: vor(50) }, { angebot_id: 'A-1', faellig_am: '' }, null] }).text, null);
+test('Zustand: lange fällige Angebote werden NICHT gemeldet (nur technische Fehler)', () => {
+	assert.equal(zustand({ faellige: [{ angebot_id: 'A-1', faellig_am: vor(30) }, { angebot_id: 'A-2', faellig_am: vor(100) }] }).text, null);
 });
 
 test('Zustand: gleiches Problem wird höchstens einmal am Tag gemeldet', () => {
@@ -203,8 +192,9 @@ test('Zustand: ohne Speicher wird trotzdem gemeldet', () => {
 	assert.ok(al.zustandPruefen({ kunde_id: 'k', postfach_status: 401, teams_status: 200, jetzt: JETZT }).text);
 });
 
-test('Konstanten: Hänger ab 26 Stunden, Fehler-Sperre 6 h, Zustand-Sperre 24 h', () => {
-	assert.deepEqual([al.HAENGER_STUNDEN, al.FEHLER_SPERRE_STUNDEN, al.ZUSTAND_SPERRE_STUNDEN], [26, 6, 24]);
+test('Konstanten: Fehler-Sperre 6 h, Zustand-Sperre 24 h, keine Hänger-Prüfung', () => {
+	assert.deepEqual([al.FEHLER_SPERRE_STUNDEN, al.ZUSTAND_SPERRE_STUNDEN], [6, 24]);
+	assert.equal(al.HAENGER_STUNDEN, undefined);
 });
 
 // ================================================================ im Workflow
@@ -308,12 +298,15 @@ test('Zustand prüfen (Node): Teams nicht erreichbar → Telegram-Text', async (
 	assert.ok(o.text.includes('Teams-Kanal nicht erreichbar (HTTP 404)'));
 });
 
-test('Zustand prüfen (Node): hängendes Angebot aus "Fällige Angebote lesen" wird erkannt', async () => {
-	const [o] = await h.code(wf, 'Zustand prüfen', [{ statusCode: 200 }], zDaten(200, [h.zeile({ faellig_am: vor(30) })]));
-	assert.ok(o.text.includes('1 Angebot ist seit über einem Tag fällig'));
+test('Zustand prüfen (Node): lange fälliges Angebot → keine Telegram-Meldung', async () => {
+	assert.deepEqual(await h.code(wf, 'Zustand prüfen', [{ statusCode: 200 }], zDaten(200, [h.zeile({ faellig_am: vor(30) })])), []);
 });
 
-test('Zustand prüfen (Node): fällige Angebote nicht gelesen → keine Hänger-Prüfung, kein Fehler', async () => {
+test('Zustand prüfen (Node): liest die fälligen Angebote gar nicht', () => {
+	assert.ok(!wf.nodes.find((n) => n.name === 'Zustand prüfen').parameters.jsCode.includes('Fällige Angebote lesen'));
+});
+
+test('Zustand prüfen (Node): fällige Angebote nicht gelesen → kein Fehler', async () => {
 	assert.deepEqual(await h.code(wf, 'Zustand prüfen', [{ statusCode: 200 }], { Einstellungen: h.einst(JETZT), 'Postfach prüfen': { statusCode: 200 } }), []);
 });
 
@@ -324,6 +317,6 @@ test('Zustand prüfen (Node): gleiches Problem im nächsten Lauf → nichts (ent
 });
 
 test('Datenschutz: Telegram-Texte enthalten keine Empfängeradressen der Angebote', async () => {
-	const [o] = await h.code(wf, 'Zustand prüfen', [{ statusCode: 200 }], zDaten(200, [h.zeile({ faellig_am: vor(30) })]));
+	const [o] = await h.code(wf, 'Zustand prüfen', [{ statusCode: 200 }], zDaten(401, [h.zeile({ faellig_am: vor(30) })]));
 	assert.ok(!o.text.includes('@'));
 });
