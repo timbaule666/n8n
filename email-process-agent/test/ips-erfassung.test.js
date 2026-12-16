@@ -265,3 +265,22 @@ test('Neue Zeile: fehlende internetMessageId → leer status offen', () => {
 test('Neue Zeile: hat genau die Spalten der Tabelle ips_angebote (ohne erledigt_am/loeschen_ab)', () => {
 	assert.deepEqual(Object.keys(neu()).sort(), ['angebot_id', 'angebot_message_id', 'betreff', 'conversation_id', 'empfaenger', 'entwurf_id', 'faellig_am', 'gesendet_am', 'grund', 'kunde_id', 'nachfass_nr', 'status', 'vorgangs_id']);
 });
+
+// ---------------------------------------------------------------- erweiterte Erkennung (nur IPS)
+const PALETTEN_MAIL = { subject: 'AW: Anfrage', uniqueBody: { content: 'Für ein Angebot benötigen wir noch die Maße der 4 Euro-Paletten.' } };
+
+test('Erfassen erweitert: Rückfrage mit Euro-Paletten wird nicht gemerkt', () => {
+	assert.equal(pruefen(PALETTEN_MAIL, { erweitert: true }).grund, 'kein_angebot');
+});
+
+test('Erfassen ohne "erweitert" (großer Agent): Verhalten wie bisher', () => {
+	assert.equal(pruefen(PALETTEN_MAIL).erfassen, true);
+});
+
+test('Erfassen erweitert: Rechnung an Externen wird nicht gemerkt', () => {
+	assert.equal(pruefen({ subject: 'Rechnung 4711', uniqueBody: { content: '450 € netto' } }, { erweitert: true }).grund, 'kein_angebot');
+});
+
+test('Erfassen erweitert: nur echtes true schaltet die Erweiterung ein', () => {
+	assert.equal(pruefen(PALETTEN_MAIL, { erweitert: 'ja' }).erfassen, true);
+});

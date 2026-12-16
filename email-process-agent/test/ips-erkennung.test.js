@@ -1,12 +1,12 @@
 'use strict';
 // IPS Angebotsüberwachung: Erkennt der Workflow, ob eine gesendete Mail ein Angebot ist? (src/angebote.js istAngebot)
-// Tests mit { todo } beschreiben bekannte Grenzen der festen Regeln: Sie zeigen das gewünschte Verhalten, schlagen
-// heute noch fehl und lassen die Testsuite trotzdem grün (node:test zählt sie als "todo").
+// Der Workflow nutzt die erweiterte Erkennung (erweitert: true); der große Agent behält die bisherigen Regeln.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { istAngebot } = require('../src/angebote');
 
-const ist = (betreff, inhalt, anhaenge) => istAngebot({ betreff, inhalt, anhaenge }).angebot;
+const ist = (betreff, inhalt, anhaenge) => istAngebot({ betreff, inhalt, anhaenge, erweitert: true }).angebot;
+const istAlt = (betreff, inhalt, anhaenge) => istAngebot({ betreff, inhalt, anhaenge }).angebot;
 
 // ---------------------------------------------------------------- Wort "Angebot" + Betrag in Euro
 const WOERTER = ['Angebot', 'Angebote', 'Angebotsnummer', 'Kostenvoranschlag', 'offer', 'quotation', 'quote'];
@@ -76,7 +76,7 @@ for (const [betreff, inhalt] of KEINE) {
 }
 
 test('Leere Eingaben sind kein Angebot', () => {
-	assert.equal(istAngebot({}).angebot, false);
+	assert.equal(istAngebot({ erweitert: true }).angebot, false);
 	assert.equal(ist(null, null, null), false);
 	assert.equal(ist('', '', []), false);
 });
@@ -113,47 +113,129 @@ test('Zeilenumbrüche zwischen Wort und Betrag stören nicht', () => {
 
 // ---------------------------------------------------------------- Gründe (nachvollziehbar)
 test('Gründe: alle vier Merkmale werden genannt', () => {
-	const r = istAngebot({ betreff: 'Angebot', inhalt: '450 € netto', anhaenge: [{ name: 'Angebot.pdf' }] });
+	const r = istAngebot({ betreff: 'Angebot', inhalt: '450 € netto', anhaenge: [{ name: 'Angebot.pdf' }], erweitert: true });
 	assert.deepEqual(r.gruende, ['Wort Angebot', 'Betrag in Euro', 'Preisangabe', 'Angebots-Anhang']);
 });
 
 test('Gründe: nur das Wort, kein Angebot', () => {
-	const r = istAngebot({ betreff: '', inhalt: 'Ein Angebot folgt.' });
+	const r = istAngebot({ betreff: '', inhalt: 'Ein Angebot folgt.', erweitert: true });
 	assert.deepEqual(r.gruende, ['Wort Angebot']);
 	assert.equal(r.angebot, false);
 });
 
 test('Gründe: leer bei einer normalen Mail', () => {
-	assert.deepEqual(istAngebot({ betreff: 'Hallo', inhalt: 'Bis morgen.' }).gruende, []);
+	assert.deepEqual(istAngebot({ betreff: 'Hallo', inhalt: 'Bis morgen.', erweitert: true }).gruende, []);
 });
 
 test('Gründe: nur Betrag, kein Angebot', () => {
-	const r = istAngebot({ betreff: '', inhalt: 'Betrag: 450 €' });
+	const r = istAngebot({ betreff: '', inhalt: 'Betrag: 450 €', erweitert: true });
 	assert.deepEqual(r.gruende, ['Betrag in Euro']);
 	assert.equal(r.angebot, false);
 });
 
-// ---------------------------------------------------------------- bekannte Grenzen (todo)
-test('Grenze: "Euro-Paletten" mit Zahl ist kein Betrag (Rückfrage zum Angebot)', { todo: 'Euro-Paletten werden als Euro-Betrag gelesen' }, () => {
+// ---------------------------------------------------------------- behobene Lücken (früher todo)
+test('Lücke 1: "Euro-Paletten" mit Zahl ist kein Betrag (Rückfrage zum Angebot)', () => {
 	assert.equal(ist('AW: Anfrage', 'Für ein Angebot benötigen wir noch die Maße der 4 Euro-Paletten.'), false);
 });
 
-test('Grenze: "Euro-Paletten" mit Kostenhinweis ist kein Angebot', { todo: 'Euro-Paletten werden als Euro-Betrag gelesen' }, () => {
+test('Lücke 2: "Euro-Paletten" mit Kostenhinweis ist kein Angebot', () => {
 	assert.equal(ist('Abholung', 'Die Kosten für 2 Euro-Paletten übernimmt der Absender.'), false);
 });
 
-test('Grenze: Rechnung mit Betrag und "netto" ist kein Angebot', { todo: 'Rechnungen werden nicht ausgeschlossen' }, () => {
+test('Lücke 3: Rechnung mit Betrag und "netto" ist kein Angebot', () => {
 	assert.equal(ist('Rechnung 4711', 'Rechnung Nr. 4711: 450,00 € netto, zahlbar in 14 Tagen.'), false);
 });
 
-test('Grenze: Auftragsbestätigung mit Betrag ist kein Angebot', { todo: 'Auftragsbestätigungen werden nicht ausgeschlossen' }, () => {
+test('Lücke 4: Auftragsbestätigung mit Betrag ist kein Angebot', () => {
 	assert.equal(ist('Auftragsbestätigung', 'Wir bestätigen Ihren Auftrag über 450,00 € netto.'), false);
 });
 
-test('Grenze: zusammengesetztes Wort "Transportangebot" mit Betrag ist ein Angebot', { todo: 'Wortgrenze vor "angebot" verhindert Komposita' }, () => {
+test('Lücke 5: zusammengesetztes Wort "Transportangebot" mit Betrag ist ein Angebot', () => {
 	assert.equal(ist('Ihre Anfrage', 'Transportangebot: 450 € für die Strecke Köln – Bonn'), true);
 });
 
-test('Grenze: Betrag im Format "1.200,- €" wird erkannt', { todo: 'Format ",-" vor dem Eurozeichen fehlt' }, () => {
+test('Lücke 6: Betrag im Format "1.200,- €" wird erkannt', () => {
 	assert.equal(ist('Ihre Anfrage', 'Angebot: 1.200,- € netto'), true);
 });
+
+// ---------------------------------------------------------------- Paletten: Varianten
+const PALETTEN = ['4 Euro-Paletten', '4 Europaletten', '4 Euro Paletten', '4 EUR-Paletten', '4 Eur-Palette', '10 Euro-Pal.', '2 Euro - Paletten'];
+for (const p of PALETTEN) {
+	test(`Paletten: "${p}" mit Preiswort ist kein Betrag`, () => {
+		assert.equal(ist('Abholung', `Abholung von ${p}, Kosten trägt der Empfänger.`), false);
+	});
+	test(`Paletten: "${p}" neben echtem Betrag stört das Angebot nicht`, () => {
+		assert.equal(ist('Ihr Angebot', `Transport von ${p}: 380,00 € netto.`), true);
+	});
+}
+
+// ---------------------------------------------------------------- Beträge mit Strich
+for (const b of ['1.200,- €', '1.200,-€', '450,-- €', '99,– €', '1.200.- EUR', '1200,- Euro']) {
+	test(`Betrag mit Strich: "${b}" zählt als Betrag`, () => {
+		assert.equal(ist('', `Summe ${b} netto`), true);
+	});
+}
+
+// ---------------------------------------------------------------- zusammengesetzte Angebotswörter
+for (const w of ['Transportangebot', 'Sonderangebot', 'Preisangebot', 'Festpreisangebot', 'Gesamtangebot', 'Nachtragsangebot', 'Kostenvoranschlagsnummer']) {
+	test(`Komposita: "${w}" mit Betrag ist ein Angebot`, () => {
+		assert.equal(ist('', `Unser ${w}: 450 €`), true);
+	});
+	test(`Komposita: "${w}" ohne Betrag und Anhang ist kein Angebot`, () => {
+		assert.equal(ist('', `Zum ${w} melden wir uns noch.`), false);
+	});
+}
+
+// ---------------------------------------------------------------- Belege sind keine Angebote
+const BELEGE = [
+	['Rechnung 4711', 'Anbei 450,00 € netto.'],
+	['Ihre Rechnung Nr. 12', 'Betrag: 1.200 € brutto.'],
+	['Invoice 2026-12', 'Total 300 EUR net.'],
+	['Gutschrift', 'Wir schreiben Ihnen 50,00 € netto gut.'],
+	['Mahnung', 'Offener Betrag 450 € zzgl. Mahngebühr.'],
+	['Zahlungserinnerung', 'Bitte überweisen Sie 450 € brutto.'],
+	['Lieferschein 88', 'Ware im Wert von 450 € netto.'],
+	['Auftragsbestätigung 4711', 'Preis 450 € netto.'],
+	['Order confirmation', 'Price 300 EUR net.'],
+	['AB zu Ihrer Bestellung', 'Auftragsbestätigung: 450 € netto.'],
+];
+for (const [betreff, inhalt] of BELEGE) {
+	test(`Beleg: "${betreff}" ist kein Angebot`, () => {
+		assert.equal(ist(betreff, inhalt), false);
+	});
+}
+
+test('Beleg: Rechnungs-Anhang mit Betrag ist kein Angebot', () => {
+	assert.equal(ist('Unterlagen', 'Summe 450 € netto.', [{ name: 'Rechnung_4711.pdf' }]), false);
+});
+
+test('Beleg: Auftragsbestätigung zu einem Angebot ist trotzdem kein neues Angebot', () => {
+	assert.equal(ist('Auftragsbestätigung zu Angebot 4711', 'Vielen Dank, wir bestätigen 450 € netto.'), false);
+});
+
+test('Beleg: Angebot mit Hinweis "Rechnung nach Lieferung" bleibt ein Angebot', () => {
+	assert.equal(ist('Ihr Angebot', 'Unser Angebot: 450 € netto. Die Rechnung erhalten Sie nach Lieferung.'), true);
+});
+
+test('Beleg: Angebots-Anhang mit Zahlungshinweis im Text bleibt ein Angebot', () => {
+	assert.equal(ist('Unterlagen', 'Zahlbar nach Rechnungsstellung.', [{ name: 'Angebot_7.pdf' }]), true);
+});
+
+test('Beleg: Grund "Rechnung/Bestätigung" wird genannt', () => {
+	assert.ok(istAngebot({ betreff: 'Rechnung 1', inhalt: '450 € netto', erweitert: true }).gruende.includes('Rechnung/Bestätigung'));
+});
+
+// ---------------------------------------------------------------- der große Agent bleibt unverändert
+const ALT = [
+	['Euro-Paletten (Agent erkennt weiter als Betrag)', 'AW: Anfrage', 'Für ein Angebot benötigen wir noch die Maße der 4 Euro-Paletten.', true],
+	['Rechnung (Agent wie bisher)', 'Rechnung 4711', 'Rechnung Nr. 4711: 450,00 € netto.', true],
+	['Transportangebot (Agent wie bisher)', 'Ihre Anfrage', 'Transportangebot: 450 € für die Strecke', false],
+	['1.200,- € (Agent wie bisher)', 'Ihre Anfrage', 'Angebot: 1.200,- € netto', false],
+	['normales Angebot', 'Angebot', 'Unser Angebot: 450 € netto', true],
+	['keine Angebots-Mail', 'Termin', 'Bis morgen.', false],
+];
+for (const [name, betreff, inhalt, erwartet] of ALT) {
+	test(`Großer Agent unverändert: ${name}`, () => {
+		assert.equal(istAlt(betreff, inhalt), erwartet);
+	});
+}

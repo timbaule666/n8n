@@ -38,9 +38,10 @@ function domain(a) {
  * wir noch …" ohne Betrag und ohne Anhang ist kein Angebot.
  * @returns {{ angebot: boolean, gruende: string[] }}
  */
-function istAngebot({ betreff, inhalt, anhaenge }) {
+function istAngebot({ betreff, inhalt, anhaenge, erweitert }) {
 	const t = `${text(betreff)}\n${text(inhalt)}`.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ');
 	const namen = (anhaenge || []).map((a) => text(a && (a.name || a))).join(' ');
+	if (erweitert) return istAngebotErweitert(t, text(betreff), namen);
 	const wort = /\b(angebot\w*|kostenvoranschlag\w*|offer|quotation|quote)\b/i.test(t);
 	const betrag = /(\d[\d.,]*\s?(€|eur\b|euro\b))|(€\s?\d)|(\b(eur|euro)\s?\d)/i.test(t);
 	const preiswort = /\b(netto|brutto|zzgl\.?|zuzüglich|inkl\.?|inklusive|mwst|ust\.?|pauschal\w*|preis\w*|kosten|price|net|plus vat)\b/i.test(t);
@@ -51,6 +52,30 @@ function istAngebot({ betreff, inhalt, anhaenge }) {
 	if (preiswort) gruende.push('Preisangabe');
 	if (anhang) gruende.push('Angebots-Anhang');
 	const angebot = (wort && (betrag || anhang)) || (betrag && preiswort) || anhang;
+	return { angebot, gruende };
+}
+
+/**
+ * Erweiterte Erkennung (IPS Angebotsüberwachung, mit erweitert: true). Der große Agent nutzt weiter die Regeln oben.
+ * Unterschiede: "Euro-Palette"/"EUR-Palette" ist kein Betrag; Beträge wie "1.200,- €" zählen; zusammengesetzte Wörter
+ * wie "Transportangebot" zählen; Rechnungen, Gutschriften, Mahnungen, Lieferscheine und Auftragsbestätigungen sind
+ * kein Angebot (Wort im Betreff oder Anhang – oder im Text, wenn dort kein Angebotswort steht).
+ */
+function istAngebotErweitert(t, betreff, namen) {
+	const wort = /(angebot|kostenvoranschlag)|\b(offer|quotation|quote)\b/i.test(t);
+	const keinePalette = '(?![\\s-]*pal)';
+	const betrag = new RegExp(`(\\d[\\d.,]*(?:[,.][-–]{1,2})?\\s?(€|eur\\b${keinePalette}|euro\\b${keinePalette}))|(€\\s?\\d)|(\\b(eur|euro)\\s?\\d)`, 'i').test(t);
+	const preiswort = /\b(netto|brutto|zzgl\.?|zuzüglich|inkl\.?|inklusive|mwst|ust\.?|pauschal\w*|preis\w*|kosten|price|net|plus vat)\b/i.test(t);
+	const anhang = /(angebot|kostenvoranschlag|offer|quot)/i.test(namen);
+	const BELEG = /(rechnung|invoice|gutschrift|credit note|mahnung|zahlungserinnerung|payment reminder|lieferschein|delivery note|auftragsbestätigung|auftragsbestaetigung|order confirmation)/i;
+	const beleg = BELEG.test(betreff) || BELEG.test(namen) || (!wort && !anhang && BELEG.test(t));
+	const gruende = [];
+	if (wort) gruende.push('Wort Angebot');
+	if (betrag) gruende.push('Betrag in Euro');
+	if (preiswort) gruende.push('Preisangabe');
+	if (anhang) gruende.push('Angebots-Anhang');
+	if (beleg) gruende.push('Rechnung/Bestätigung');
+	const angebot = !beleg && Boolean((wort && (betrag || anhang)) || (betrag && preiswort) || anhang);
 	return { angebot, gruende };
 }
 
@@ -110,7 +135,7 @@ function faelligAm(start, tage, cfg) {
  * @param p.vorhandene schon gemerkte Angebote in diesem Mailverlauf
  * @returns {{ erfassen: boolean, grund: string, gruende?: string[], empfaenger?: object }}
  */
-function erfassungPruefen({ angebote, postfach, mail, anhaenge, vorhandene, propId }) {
+function erfassungPruefen({ angebote, postfach, mail, anhaenge, vorhandene, propId, erweitert }) {
 	const nein = (grund, extra = {}) => ({ erfassen: false, grund, ...extra });
 	if (!angebote) return nein('aus');
 	if (!mail || !mail.conversationId) return nein('keine_mail');
@@ -119,7 +144,7 @@ function erfassungPruefen({ angebote, postfach, mail, anhaenge, vorhandene, prop
 	const empfaenger = externeEmpfaenger(mail, postfach);
 	if (!empfaenger.an.length && !empfaenger.cc.length) return nein('kein_externer_empfaenger');
 	if ((vorhandene || []).length) return nein('schon_erfasst');
-	const a = istAngebot({ betreff: mail.subject, inhalt: (mail.uniqueBody && mail.uniqueBody.content) || (mail.body && mail.body.content) || '', anhaenge });
+	const a = istAngebot({ betreff: mail.subject, inhalt: (mail.uniqueBody && mail.uniqueBody.content) || (mail.body && mail.body.content) || '', anhaenge, erweitert: erweitert === true });
 	if (!a.angebot) return nein('kein_angebot', { gruende: a.gruende });
 	return { erfassen: true, grund: 'angebot', gruende: a.gruende, empfaenger };
 }

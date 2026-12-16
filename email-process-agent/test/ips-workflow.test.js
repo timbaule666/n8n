@@ -678,3 +678,19 @@ test('Kategorien berechnen: zwei Treffer (z. B. Kopie) → beide bekommen die Ka
 	const o = await h.code(wf, 'Kategorien berechnen', [h.graphAntwort([{ id: 'G-1', categories: [] }, { id: 'G-2', categories: ['Angebot offen'] }])], { 'Kategorie bestimmen': KAT });
 	assert.deepEqual(o.map((x) => x.graph_id), ['G-1', 'G-2']);
 });
+
+test('Angebot prüfen: nutzt die erweiterte Erkennung (Euro-Paletten-Rückfrage wird nicht gemerkt)', async () => {
+	const mail = { ...MAIL, subject: 'AW: Anfrage', uniqueBody: { content: 'Für ein Angebot benötigen wir noch die Maße der 4 Euro-Paletten.' } };
+	assert.deepEqual(await h.code(wf, 'Angebot prüfen', [{}], pruefDaten(mail)), []);
+});
+
+test('Angebot prüfen: Rechnung an Externen wird nicht gemerkt', async () => {
+	const mail = { ...MAIL, subject: 'Rechnung 4711', uniqueBody: { content: 'Rechnung: 450 € netto' } };
+	assert.deepEqual(await h.code(wf, 'Angebot prüfen', [{}], pruefDaten(mail)), []);
+});
+
+test('Angebot prüfen: "Transportangebot 1.200,- €" wird gemerkt', async () => {
+	const mail = { ...MAIL, subject: 'Ihre Anfrage', uniqueBody: { content: 'Transportangebot: 1.200,- € netto' } };
+	const [z] = await h.code(wf, 'Angebot prüfen', [{}], pruefDaten(mail));
+	assert.equal(z.status, 'offen');
+});

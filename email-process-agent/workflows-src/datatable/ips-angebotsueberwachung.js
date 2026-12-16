@@ -160,7 +160,7 @@ const mail = $('Gesendete Mail laden').first().json;
 const a = $('Anhänge auflisten').first().json || {};
 const anhaenge = (a.value || []).map((x) => ({ name: String(x.name || '') }));
 const vorhandene = $input.all().map((i) => i.json).filter((z) => z && z.id !== undefined);
-const p = angebote.erfassungPruefen({ angebote: c.angebote, postfach: c.postfach, mail, anhaenge, vorhandene, propId: ${JSON.stringify(PROP_IPS)} });
+const p = angebote.erfassungPruefen({ angebote: c.angebote, postfach: c.postfach, mail, anhaenge, vorhandene, propId: ${JSON.stringify(PROP_IPS)}, erweitert: true });
 // Kein Angebot (oder schon gemerkt, vom Workflow selbst, nur intern): hier endet der Lauf.
 if (!p.erfassen) return [];
 return [{ json: angebote.neueZeile({ kunde_id: c.kunde_id, mail, empfaenger: p.empfaenger, angebote: c.angebote, cfg: c, angebot_id: 'A-' + require('crypto').randomUUID() }) }];
