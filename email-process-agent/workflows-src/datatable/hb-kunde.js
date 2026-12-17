@@ -77,6 +77,7 @@ module.exports = function () {
 		'**Zweck:** Anfragen & Angebote für Handwerk und Bau. Wird nur vom **HB Startpunkt** aufgerufen; Einstellungen und Regeln (Alle Gewerke + Gewerk + eigene) kommen aus dem Google Sheet „Handwerk-Agent Config“. Es wird **nie** gesendet – nur Entwürfe in Outlook und Meldungen in Teams.',
 		'**mails (alle 10 Min.):** Posteingang seit dem letzten Lauf → Anfrage? (KI, ohne Tools; Mailinhalt gilt als nicht vertrauenswürdig) → Angaben auslesen → fehlt eine Pflichtangabe: **Rückfrage-Entwurf** mit den Fragen aus dem Sheet (höchstens 3), sonst **Antwort-Entwurf** → Teams-Karte mit Angaben und Knöpfen zum Entwurf. Antwortet der Kunde auf die Rückfrage, wird die Anfrage neu ausgewertet. Gesendete Elemente → Angebot? (Wörter aus „Angebot erkennen“) → zum Nachfassen merken.',
 		'**nachfassen (stündlich):** fällige Angebote → Antwort gekommen (Verlauf, Kopfzeile, Betreff, Empfänger)? → sonst Nachfass-Entwurf mit Nachfass-Satz aus dem Sheet + Teams-Karte. Unzustellbar → Teams-Hinweis. Fristen in Werktagen (Feiertage, Bundesland, freie Tage) oder Kalendertagen. **zustand:** Postfach und Teams erreichbar? (Antwort an den Startpunkt). **bericht:** Wochenbericht in Teams.',
+		'**Outlook-Kategorien:** am Ende jedes Laufs bekommen die Mails der geänderten Vorgänge eine farbige Kategorie: Anfrage – Angaben fehlen (orange), Anfrage – vollständig (grün), Angebot offen (blau), Angebot nachgefasst (gelb), Angebot beantwortet (türkis), Angebot unzustellbar (rot). Fremde Kategorien bleiben. Fehler hier stoppen nie den Lauf.',
 		'**Einrichten (je Kunde):** 1) Workflow duplizieren, z. B. „HB Kunde mueller-shk“. 2) Outlook-Credential in allen Graph-Nodes, Teams-Credential in den Teams-Nodes, OpenAI-Credential in „KI fragen“. 3) Settings → Error Workflow: „HB Startpunkt“. 4) Workflow-ID ins Sheet (Blatt Kunden) eintragen. Nicht veröffentlichen nötig: der Startpunkt ruft ihn auf. Die Tabelle hb_vorgaenge teilen sich alle Kunden (Spalte kunde_id).',
 		'**Logik:** src/hbKunde.js (Einordnen, KI-Auftrag, Entwurf, Karten, Bericht), src/angebote.js + src/ipsVerlauf.js (Antwort-Erkennung, Nachfass-Text), src/ipsAngebot.js + src/fristen.js (Werktage, Feiertage, „gültig bis“).',
 	].join('\n'), { breite: 1000, hoehe: 460 });
@@ -370,6 +371,44 @@ return [{ json: d.aenderung }];
 		bedingungen: [['id', 'eq', "={{ $('Je Angebot').first().json.id }}"], ['kunde_id', 'eq', `={{ ${S}.kunde_id }}`]],
 	});
 
+	// ================================================================ Outlook-Kategorien (am Ende von mails und nachfassen; stört nie)
+	// Setzt an allen Mails eines Verlaufs die Kategorie passend zum Stand (z. B. "Anfrage – Angaben fehlen", "Angebot offen").
+	const katLesen = wf.tabelle('Vorgänge für Kategorien lesen', [5100, -100], 'get', TABELLE, {
+		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`]],
+		alle: true,
+	}, { alwaysOutputData: true, executeOnce: true, onError: 'continueRegularOutput' });
+	const katPlanen = wf.code('Kategorien planen', [5320, -100], ['hbKunde'], `
+// Nur Verläufe, deren Vorgang in diesem Lauf angelegt oder geändert wurde.
+const e = $('Einstellungen').first().json;
+const zeilen = $input.all().map((i) => i.json).filter((z) => z && z.id !== undefined);
+return hbKunde.kategorienPlan({ zeilen, seit: e.jetzt, kunde_id: e.cfg.kunde_id }).map((p) => ({ json: p }));
+`);
+	const katOpt = { retryOnFail: false, onError: 'continueRegularOutput' };
+	// Legt die Kategorie (mit Farbe) in der Kategorienliste des Postfachs an; gibt es sie schon, kommt ein Fehler, der ignoriert wird.
+	const katAnlegen = graph(wf, 'Kategorie anlegen', [5540, -100], 'POST', `=${GRAPH}/users/${P}/outlook/masterCategories`,
+		{ body: "={{ JSON.stringify({ displayName: $json.name || 'ohne', color: $json.farbe || 'preset7' }) }}", node: katOpt }, VOLL);
+	const katMails = graph(wf, 'Mails für Kategorie lesen', [5760, -100], 'GET', `=${GRAPH}/users/${P}/messages`, {
+		query: { $filter: "=conversationId eq '{{ String($('Kategorien planen').item.json.conversation_id).replace(/'/g, \"''\") }}'", $select: 'id,categories,isDraft', $top: '50' },
+		node: katOpt,
+	}, VOLL);
+	const katBerechnen = wf.code('Kategorien berechnen', [5980, -100], ['hbKunde'], `
+// Eigene Kategorien ersetzen bzw. entfernen, fremde bleiben; nur Mails, die sich ändern.
+const plan = $('Kategorien planen').all();
+const out = [];
+$input.all().forEach((it, i) => {
+	const p = plan[i] && plan[i].json;
+	const r = it.json || {};
+	if (!p || Number(r.statusCode) !== 200 || !r.body || !Array.isArray(r.body.value)) return;
+	for (const m of r.body.value) {
+		const neu = hbKunde.neueKategorien(m, p.name);
+		if (neu) out.push({ json: { graph_id: m.id, categories: neu } });
+	}
+});
+return out.slice(0, 200);
+`);
+	const katSetzen = graph(wf, 'Kategorie setzen', [6200, -100], 'PATCH', `=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.graph_id) }}`,
+		{ body: '={{ JSON.stringify({ categories: $json.categories }) }}', node: katOpt }, VOLL);
+
 	// ================================================================ zustand (Antwort an den Startpunkt)
 	const postfachPruefen = graph(wf, 'Postfach prüfen', [680, 760], 'GET', `=${GRAPH}/users/${P}/mailFolders/inbox`,
 		{ query: { $select: 'id' }, node: { retryOnFail: false, executeOnce: true, alwaysOutputData: true } }, VOLL);
@@ -427,6 +466,11 @@ return [{ json: { payload: hbKunde.teamsNachricht(w.karte), zahlen: w.zahlen } }
 	wf.kette(textBauen, mailSuchen, nfAnlegen, nfBefuellen, nfKarte, nfTeams, nfDaten, aenderung);
 	wf.kette(unzKarte, unzTeams, aenderung);
 	wf.kette(aenderung, aktualisieren, jeAngebot);
+
+	wf.verbinde(angebotMerken, katLesen, 0);
+	wf.verbinde(jeAnfrage, katLesen, 0);
+	wf.verbinde(jeAngebot, katLesen, 0);
+	wf.kette(katLesen, katPlanen, katAnlegen, katMails, katBerechnen, katSetzen);
 
 	wf.kette(postfachPruefen, teamsPruefen, zustand);
 	wf.kette(alleLesen, berichtBauen, berichtTeams);

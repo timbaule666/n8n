@@ -457,6 +457,65 @@ function datum(iso, zone) {
 }
 
 /** Wochenbericht (letzte 7 Tage) als Teams-Karte. */
+// ---------------------------------------------------------------- Outlook-Kategorien (farbige Markierungen)
+// Zeigen den Stand direkt in Outlook. Fremde Kategorien des Postfachs bleiben immer unangetastet.
+// Farben: Outlook-Voreinstellungen (preset0 Rot, preset1 Orange, preset3 Gelb, preset4 Grün, preset7 Blau, preset5 Türkis).
+const KATEGORIEN = Object.freeze({
+	anfrage_rueckfrage: { name: 'Anfrage – Angaben fehlen', farbe: 'preset1' },
+	anfrage_antwort: { name: 'Anfrage – vollständig', farbe: 'preset4' },
+	angebot_offen: { name: 'Angebot offen', farbe: 'preset7' },
+	angebot_nachgefasst: { name: 'Angebot nachgefasst', farbe: 'preset3' },
+	angebot_beantwortet: { name: 'Angebot beantwortet', farbe: 'preset5' },
+	angebot_unzustellbar: { name: 'Angebot unzustellbar', farbe: 'preset0' },
+});
+const KATEGORIE_NAMEN = Object.freeze(Object.values(KATEGORIEN).map((k) => k.name));
+
+/** Passende Kategorie zu einer Zeile aus hb_vorgaenge; null = keine eigene Kategorie (eigene werden entfernt). */
+function kategorieFuer(z) {
+	if (!z) return null;
+	if (z.typ === TYP.ANFRAGE) {
+		if (z.status === ANFRAGE_STATUS.RUECKFRAGE) return KATEGORIEN.anfrage_rueckfrage;
+		if (z.status === ANFRAGE_STATUS.ANTWORT) return KATEGORIEN.anfrage_antwort;
+		return null;
+	}
+	if (z.typ === TYP.ANGEBOT) {
+		if (z.status === 'beantwortet') return KATEGORIEN.angebot_beantwortet;
+		if (z.status === 'beendet') return /unzustellbar/i.test(text(z.grund)) ? KATEGORIEN.angebot_unzustellbar : null;
+		if (z.status === 'nachgefasst' || (z.status === 'offen' && Number(z.nachfass_nr || 0) > 0)) return KATEGORIEN.angebot_nachgefasst;
+		if (z.status === 'offen') return KATEGORIEN.angebot_offen;
+	}
+	return null;
+}
+
+/**
+ * Welche Mailverläufe in diesem Lauf eine (neue) Kategorie brauchen: Zeilen, die seit `seit` angelegt oder geändert wurden.
+ * Je Verlauf ein Eintrag (die zuletzt geänderte Zeile zählt).
+ */
+function kategorienPlan({ zeilen, seit, kunde_id }) {
+	const ab = new Date(seit).getTime() - 60000;
+	const zeit = (z) => Math.max(new Date(z.updatedAt || 0).getTime() || 0, new Date(z.createdAt || 0).getTime() || 0);
+	const neu = new Map();
+	for (const z of zeilen || []) {
+		if (!z || z.kunde_id !== kunde_id || !text(z.conversation_id) || !(zeit(z) >= ab)) continue;
+		const alt = neu.get(z.conversation_id);
+		if (!alt || zeit(z) >= zeit(alt)) neu.set(z.conversation_id, z);
+	}
+	return [...neu.values()].slice(0, 50).map((z) => {
+		const k = kategorieFuer(z);
+		return { conversation_id: text(z.conversation_id), name: k ? k.name : null, farbe: k ? k.farbe : null };
+	});
+}
+
+/** Neue Kategorienliste einer Mail; null = keine Änderung nötig. Entwürfe bleiben unverändert. */
+function neueKategorien(mail, name) {
+	if (!mail || mail.isDraft === true) return null;
+	const alt = Array.isArray(mail.categories) ? mail.categories : [];
+	const fremde = alt.filter((x) => !KATEGORIE_NAMEN.includes(x));
+	const neu = name ? [...fremde, name] : fremde;
+	const gleich = neu.length === alt.length && neu.every((x, i) => x === alt[i]);
+	return gleich ? null : neu;
+}
+
 function wochenbericht({ zeilen, jetzt, cfg }) {
 	const bis = new Date(jetzt).getTime();
 	const von = bis - 7 * TAG_MS;
@@ -491,4 +550,4 @@ function wochenbericht({ zeilen, jetzt, cfg }) {
 	return { karte: k, zahlen };
 }
 
-module.exports = { TYP, ANFRAGE_STATUS, PROP_HB, MAX_FRAGEN, SCHEMA, cfgLesen, begriffFinden, istAgentenMail, mailText, einordnen, externeEmpfaenger, angebotZeile, kiAuftrag, kiErgebnis, fehlende, entwurf, outlookKnoepfe, teamsNachricht, anfrageKarte, anfrageOhneEntwurfKarte, anfrageZeile, nachfassZusatz, wochenbericht, loeschenAb };
+module.exports = { TYP, ANFRAGE_STATUS, PROP_HB, MAX_FRAGEN, SCHEMA, cfgLesen, begriffFinden, istAgentenMail, mailText, einordnen, externeEmpfaenger, angebotZeile, kiAuftrag, kiErgebnis, fehlende, entwurf, outlookKnoepfe, teamsNachricht, anfrageKarte, anfrageOhneEntwurfKarte, anfrageZeile, nachfassZusatz, wochenbericht, loeschenAb, KATEGORIEN, KATEGORIE_NAMEN, kategorieFuer, kategorienPlan, neueKategorien };

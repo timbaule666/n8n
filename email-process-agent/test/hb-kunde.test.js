@@ -406,7 +406,8 @@ test('Workflow: Data Table hb_vorgaenge, immer mit kunde_id', () => {
 function lauf(name, { input = [], daten = {} } = {}) {
 	const items = input.map((json) => ({ json }));
 	const $input = { first: () => items[0] || { json: {} }, all: () => items };
-	const $ = (n) => (n in daten ? { isExecuted: true, first: () => ({ json: daten[n] }) } : { isExecuted: false, first: () => { throw new Error(`${n} nicht ausgeführt`); } });
+	const liste = (v) => (Array.isArray(v) ? v : [v]);
+	const $ = (n) => (n in daten ? { isExecuted: true, first: () => ({ json: liste(daten[n])[0] }), all: () => liste(daten[n]).map((json) => ({ json })) } : { isExecuted: false, first: () => { throw new Error(`${n} nicht ausgeführt`); } });
 	const fn = new Function('$input', '$', '$getWorkflowStaticData', 'require', `return (async () => {\n${node(name).parameters.jsCode}\n})();`);
 	return fn($input, $, () => ({}), require).then((o) => o.map((i) => i.json));
 }
@@ -556,4 +557,79 @@ test('Wochenbericht bauen', async () => {
 	const [w] = await lauf('Wochenbericht bauen', { input: [{ id: 1, typ: 'anfrage', status: 'antwort', gesendet_am: '2026-12-16T09:00:00Z' }], daten: { Einstellungen: EINST } });
 	assert.equal(w.zahlen.anfragen, 1);
 	assert.match(w.payload.attachments[0].content, /Wochenbericht Müller SHK GmbH/);
+});
+
+// ================================================================ Outlook-Kategorien
+test('kategorieFuer: Anfrage und Angebot je Stand', () => {
+	const k = h.KATEGORIEN;
+	assert.equal(h.kategorieFuer({ typ: 'anfrage', status: 'rueckfrage' }), k.anfrage_rueckfrage);
+	assert.equal(h.kategorieFuer({ typ: 'anfrage', status: 'antwort' }), k.anfrage_antwort);
+	assert.equal(h.kategorieFuer({ typ: 'anfrage', status: 'x' }), null);
+	assert.equal(h.kategorieFuer({ typ: 'angebot', status: 'offen', nachfass_nr: 0 }), k.angebot_offen);
+	assert.equal(h.kategorieFuer({ typ: 'angebot', status: 'offen', nachfass_nr: 1 }), k.angebot_nachgefasst);
+	assert.equal(h.kategorieFuer({ typ: 'angebot', status: 'nachgefasst', nachfass_nr: 1 }), k.angebot_nachgefasst);
+	assert.equal(h.kategorieFuer({ typ: 'angebot', status: 'beantwortet' }), k.angebot_beantwortet);
+	assert.equal(h.kategorieFuer({ typ: 'angebot', status: 'beendet', grund: 'unzustellbar' }), k.angebot_unzustellbar);
+	assert.equal(h.kategorieFuer({ typ: 'angebot', status: 'beendet', grund: 'abgebrochen' }), null);
+	assert.equal(h.kategorieFuer(null), null);
+});
+test('KATEGORIEN: Namen eindeutig, ohne Komma/Semikolon, gültige Farben', () => {
+	assert.equal(new Set(h.KATEGORIE_NAMEN).size, h.KATEGORIE_NAMEN.length);
+	for (const k of Object.values(h.KATEGORIEN)) {
+		assert.ok(k.name.length <= 60 && !/[,;]/.test(k.name), k.name);
+		assert.match(k.farbe, /^preset([0-9]|1[0-9]|2[0-4])$/);
+	}
+});
+test('kategorienPlan: nur in diesem Lauf geänderte Vorgänge des Kunden, je Verlauf einer', () => {
+	const seit = '2026-12-17T09:00:00.000Z';
+	const zeilen = [
+		{ id: 1, kunde_id: 'k1', typ: 'anfrage', status: 'rueckfrage', conversation_id: 'c1', createdAt: '2026-12-17T08:00:00Z', updatedAt: '2026-12-17T09:00:30Z' },
+		{ id: 2, kunde_id: 'k1', typ: 'angebot', status: 'offen', nachfass_nr: 0, conversation_id: 'c2', createdAt: '2026-12-17T09:01:00Z', updatedAt: '2026-12-17T09:01:00Z' },
+		{ id: 3, kunde_id: 'k1', typ: 'angebot', status: 'offen', conversation_id: 'c3', createdAt: '2026-12-16T08:00:00Z', updatedAt: '2026-12-16T08:00:00Z' },
+		{ id: 4, kunde_id: 'k2', typ: 'angebot', status: 'offen', conversation_id: 'c4', updatedAt: '2026-12-17T09:05:00Z' },
+		{ id: 5, kunde_id: 'k1', typ: 'angebot', status: 'beendet', grund: 'abgebrochen', conversation_id: 'c5', updatedAt: '2026-12-17T09:05:00Z' },
+		{ id: 6, kunde_id: 'k1', typ: 'angebot', status: 'offen', conversation_id: '', updatedAt: '2026-12-17T09:05:00Z' },
+	];
+	const p = h.kategorienPlan({ zeilen, seit, kunde_id: 'k1' });
+	assert.deepEqual(p, [
+		{ conversation_id: 'c1', name: 'Anfrage – Angaben fehlen', farbe: 'preset1' },
+		{ conversation_id: 'c2', name: 'Angebot offen', farbe: 'preset7' },
+		{ conversation_id: 'c5', name: null, farbe: null },
+	]);
+	assert.deepEqual(h.kategorienPlan({ zeilen: [], seit, kunde_id: 'k1' }), []);
+	assert.deepEqual(h.kategorienPlan({ zeilen: null, seit, kunde_id: 'k1' }), []);
+});
+test('neueKategorien: eigene ersetzen, fremde behalten, Entwürfe und Gleiches unverändert', () => {
+	assert.deepEqual(h.neueKategorien({ categories: ['Privat', 'Angebot offen'] }, 'Angebot nachgefasst'), ['Privat', 'Angebot nachgefasst']);
+	assert.equal(h.neueKategorien({ categories: ['Privat', 'Angebot offen'] }, 'Angebot offen'), null);
+	assert.deepEqual(h.neueKategorien({ categories: ['Angebot offen'] }, null), []);
+	assert.equal(h.neueKategorien({ categories: ['Privat'] }, null), null);
+	assert.deepEqual(h.neueKategorien({}, 'Angebot offen'), ['Angebot offen']);
+	assert.equal(h.neueKategorien({ isDraft: true, categories: [] }, 'Angebot offen'), null);
+	assert.equal(h.neueKategorien(null, 'Angebot offen'), null);
+});
+test('Workflow: Kategorien am Ende von mails und nachfassen, Fehler stoppen nichts', () => {
+	assert.deepEqual(ziele('Angebot merken'), ['Vorgänge für Kategorien lesen']);
+	assert.deepEqual(ziele('Je Anfrage', 0), ['Vorgänge für Kategorien lesen']);
+	assert.deepEqual(ziele('Je Angebot', 0), ['Vorgänge für Kategorien lesen']);
+	assert.deepEqual(ziele('Vorgänge für Kategorien lesen'), ['Kategorien planen']);
+	assert.deepEqual(ziele('Kategorien planen'), ['Kategorie anlegen']);
+	assert.deepEqual(ziele('Kategorie anlegen'), ['Mails für Kategorie lesen']);
+	assert.deepEqual(ziele('Mails für Kategorie lesen'), ['Kategorien berechnen']);
+	assert.deepEqual(ziele('Kategorien berechnen'), ['Kategorie setzen']);
+	assert.deepEqual(ziele('Kategorie setzen'), []);
+	for (const n of ['Vorgänge für Kategorien lesen', 'Kategorie anlegen', 'Mails für Kategorie lesen', 'Kategorie setzen']) assert.equal(node(n).onError, 'continueRegularOutput', n);
+	for (const n of ['Kategorie anlegen', 'Mails für Kategorie lesen', 'Kategorie setzen']) assert.equal(node(n).parameters.options.response.response.neverError, true, n);
+	assert.equal(node('Kategorie setzen').parameters.method, 'PATCH');
+	assert.match(node('Kategorie anlegen').parameters.url, /outlook\/masterCategories$/);
+});
+test('Kategorien planen und berechnen (Code-Nodes)', async () => {
+	const zeilen = [{ id: 1, kunde_id: 'mueller-shk', typ: 'angebot', status: 'offen', nachfass_nr: 1, conversation_id: "c'1", updatedAt: '2026-12-17T09:00:10Z' }, {}];
+	const p = await lauf('Kategorien planen', { input: zeilen, daten: { Einstellungen: EINST } });
+	assert.deepEqual(p, [{ conversation_id: "c'1", name: 'Angebot nachgefasst', farbe: 'preset3' }]);
+	const o = await lauf('Kategorien berechnen', {
+		input: [{ statusCode: 200, body: { value: [{ id: 'm1', categories: ['Angebot offen', 'Rot'] }, { id: 'm2', isDraft: true }, { id: 'm3', categories: ['Angebot nachgefasst'] }] } }, { statusCode: 403, body: {} }],
+		daten: { 'Kategorien planen': [p[0], { conversation_id: 'c2', name: 'Angebot offen' }] },
+	});
+	assert.deepEqual(o, [{ graph_id: 'm1', categories: ['Rot', 'Angebot nachgefasst'] }]);
 });
