@@ -360,3 +360,21 @@ test('Ergebnis prüfen: POST bei offenem Angebot → beendet, kein Nachfassen me
 	assert.equal(o.aenderung.status, 'beendet');
 	assert.equal(o.aenderung.grund, 'gewonnen');
 });
+
+// In der Code-Umgebung von n8n fehlen URL/URLSearchParams (live gefunden): die IPS-Module dürfen sie nicht nutzen.
+for (const m of ['ipsErgebnis', 'ipsAngebot', 'ipsVerlauf', 'ipsAlarm', 'angebote', 'fristen']) {
+	test(`n8n-Umgebung: src/${m}.js nutzt weder URL noch URLSearchParams`, () => {
+		const q = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', `${m}.js`), 'utf8');
+		assert.doesNotMatch(q, /new URL\(|URLSearchParams/);
+	});
+}
+test('n8n-Umgebung: Meldung bauen läuft ohne URL/URLSearchParams', async () => {
+	const g = { URL: globalThis.URL, URLSearchParams: globalThis.URLSearchParams };
+	const code = 'const URL = undefined; const URLSearchParams = undefined;\n' + h.node(wf, 'Meldung bauen').parameters.jsCode;
+	const [o] = await h.code(wf, 'Meldung bauen', [{ id: 'e1' }], { Einstellungen: h.einst(JETZT), 'Angebot lesen': h.zeile() }, code);
+	assert.match(o.ergebnis_hash, /^[0-9a-f]{64}$/);
+	assert.equal(globalThis.URL, g.URL);
+});
+test('link: Sonderzeichen im Token werden kodiert', () => {
+	assert.match(e.link({ basis: BASIS, kunde_id: 'k', angebot_id: AID, ergebnis: 'verloren', token: 'a+b/c=' }), /t=a%2Bb%2Fc%3D$/);
+});

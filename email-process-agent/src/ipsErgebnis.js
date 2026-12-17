@@ -59,8 +59,9 @@ function basisUrl(resumeUrl) {
 
 function link({ basis, kunde_id, angebot_id, ergebnis, token }) {
 	if (!ERGEBNISSE.includes(ergebnis)) throw new Error(`Unbekanntes Ergebnis "${ergebnis}"`);
-	const q = new URLSearchParams({ a: text(angebot_id), e: ergebnis, t: text(token) });
-	return `${text(basis).replace(/\/+$/, '')}/webhook/${pfad(kunde_id)}?${q.toString()}`;
+	// Query von Hand bauen: die URL-Klassen gibt es in der Code-Umgebung von n8n nicht.
+	const q = [['a', text(angebot_id)], ['e', ergebnis], ['t', text(token)]].map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+	return `${text(basis).replace(/\/+$/, '')}/webhook/${pfad(kunde_id)}?${q}`;
 }
 
 /** Beide Links für ein Angebot mit einem neuen Token. */
