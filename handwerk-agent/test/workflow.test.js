@@ -1,0 +1,293 @@
+'use strict';
+// Tests: Workflows "Handwerk-Agent – Vorlage" und "Handwerk-Agent – Fehleralarm" (Aufbau + Code-Nodes ausgeführt
+// wie in n8n mit $input, $, $getWorkflowStaticData). Nur erfundene Testdaten.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const c = require('../src/config');
+const v = require('../src/vorlage');
+const a = require('../src/agent');
+const vorlage = require('../workflows-src/agent');
+const alarmWf = require('../workflows-src/fehleralarm');
+const { pruefeWorkflow } = require('../tools/validate');
+
+const WF = vorlage().json();
+const AL = alarmWf().json();
+const JETZT = '2026-12-17T09:00:00.000Z';
+const SHEET_ID = 'TestSheet_0123456789abcdefghij';
+const spalte = (z) => z.map((x) => [x]);
+const KUNDE = { kunde_id: 'mueller-shk', firmenname: 'Müller SHK GmbH', gewerk: 'SHK', postfach: 'angebote@mueller-shk.example' };
+const sheet = (kunde = KUNDE, status = 200) => ({ statusCode: status, body: status === 200 ? { valueRanges: [{ values: spalte(v.REGELN) }, { values: spalte(v.kundeZeilen(kunde)) }] } : { error: {} } });
+const CFG = a.kundeLaden(c.laden(spalte(v.REGELN), spalte(v.kundeZeilen(KUNDE))), 'mueller-shk').cfg;
+const KL = { aufgabe: 'mails', cfg: CFG, jetzt: JETZT, seit: '2026-12-17T08:45:00.000Z', modell: 'gpt-4o-mini' };
+
+const node = (wf, n) => {
+	const x = wf.nodes.find((y) => y.name === n);
+	if (!x) throw new Error(`Node "${n}" fehlt`);
+	return x;
+};
+const ziele = (wf, von, ausgang) => ((wf.connections[von] || { main: [] }).main[ausgang] || []).map((z) => z.node);
+
+function lauf(wf, name, { input = [], daten = {}, speicher = {}, code } = {}) {
+	const items = input.map((json) => ({ json }));
+	const $input = { first: () => items[0] || { json: {} }, all: () => items };
+	const liste = (x) => (Array.isArray(x) ? x : [x]);
+	const $ = (n) => (n in daten
+		? { isExecuted: true, first: () => ({ json: liste(daten[n])[0] }), all: () => liste(daten[n]).map((json) => ({ json })) }
+		: { isExecuted: false, first: () => { throw new Error(`${n} nicht ausgeführt`); }, all: () => [] });
+	const fn = new Function('$input', '$', '$getWorkflowStaticData', 'require', `return (async () => {\n${code || node(wf, name).parameters.jsCode}\n})();`);
+	return fn($input, $, () => speicher, require).then((o) => o.map((i) => i.json));
+}
+const ausgefuellt = (wf) => node(wf, 'Einstellungen').parameters.jsCode.replace("'<kunde-id>'", "'mueller-shk'").replace("'<sheet-id>'", `'${SHEET_ID}'`).replace("'<chat-id>'", "'123456789'");
+
+// ================================================================ Aufbau
+test('Vorlage: gültig (Validator), Name, Zeitpläne alle 10 Minuten und stündlich 6–19 Uhr', () => {
+	assert.deepEqual(pruefeWorkflow(WF), []);
+	assert.deepEqual(pruefeWorkflow(AL), []);
+	assert.equal(WF.name, 'Handwerk-Agent – Vorlage');
+	assert.deepEqual(node(WF, 'Alle 10 Minuten').parameters.rule.interval[0], { field: 'minutes', minutesInterval: 10 });
+	assert.equal(node(WF, 'Stündlich').parameters.rule.interval[0].expression, '15 6-19 * * *');
+	assert.deepEqual(ziele(WF, 'Alle 10 Minuten', 0), ['Einstellungen']);
+	assert.deepEqual(ziele(WF, 'Stündlich', 0), ['Einstellungen']);
+	assert.equal(WF.settings.timezone, 'Europe/Berlin');
+	assert.equal(WF.settings.saveDataSuccessExecution, 'none');
+});
+test('Vorlage: kein Startpunkt-Aufruf, kein Teams, keine Kategorien, kein Senden, kein Webhook', () => {
+	const typen = new Set(WF.nodes.map((n) => n.type));
+	for (const t of ['n8n-nodes-base.executeWorkflowTrigger', 'n8n-nodes-base.executeWorkflow', 'n8n-nodes-base.microsoftTeams', 'n8n-nodes-base.webhook', 'n8n-nodes-base.telegram']) assert.ok(!typen.has(t), t);
+	const text = JSON.stringify(WF);
+	assert.doesNotMatch(text, /microsoftTeamsOAuth2Api|\/teams\/|masterCategories|"categories"|sendMail|\/send"/);
+});
+test('Vorlage: je Kunde nur kunde_id im Node "Einstellungen"; keine echten IDs im Repo', () => {
+	const e = node(WF, 'Einstellungen').parameters.jsCode;
+	assert.match(e, /kunde_id: '<kunde-id>'/);
+	assert.match(e, /sheet_id: '<sheet-id>'/);
+	const text = JSON.stringify(WF) + JSON.stringify(AL);
+	assert.doesNotMatch(text, /1HTpmnVq|8961899217|tb-agenttest|timbaule/);
+});
+test('Vorlage: Zugänge nur über Credentials (Outlook, OpenAI, Google Sheets), KI ohne Tools', () => {
+	const http = WF.nodes.filter((n) => n.type === 'n8n-nodes-base.httpRequest');
+	const arten = new Set(http.map((n) => n.parameters.nodeCredentialType));
+	assert.deepEqual([...arten].sort(), ['googleSheetsOAuth2Api', 'microsoftOutlookOAuth2Api', 'openAiApi']);
+	assert.equal(node(WF, 'KI fragen').parameters.nodeCredentialType, 'openAiApi');
+	assert.equal(node(WF, 'Config lesen').parameters.nodeCredentialType, 'googleSheetsOAuth2Api');
+	for (const n of http.filter((x) => x.parameters.url.includes('graph.microsoft.com'))) assert.equal(n.parameters.nodeCredentialType, 'microsoftOutlookOAuth2Api', n.name);
+	assert.ok(!WF.nodes.some((n) => n.type.includes('langchain')));
+});
+test('Vorlage: Weiche nach Aufgabe (mails / nachfassen)', () => {
+	assert.deepEqual(ziele(WF, 'Einstellungen', 0), ['Config lesen']);
+	assert.deepEqual(ziele(WF, 'Config lesen', 0), ['Kunde laden']);
+	assert.deepEqual(ziele(WF, 'Kunde laden', 0), ['Was ist zu tun?']);
+	assert.deepEqual(ziele(WF, 'Was ist zu tun?', 0), ['Posteingang lesen']);
+	assert.deepEqual(ziele(WF, 'Was ist zu tun?', 1), ['Alte Vorgänge löschen']);
+});
+test('Vorlage: Mail-Schleife kehrt auf jedem Weg zurück, Zeitpunkt erst am Ende', () => {
+	assert.deepEqual(ziele(WF, 'Je Mail', 0), ['Zeitpunkt merken']);
+	assert.deepEqual(ziele(WF, 'Je Mail', 1), ['Anfrage oder Angebot?']);
+	assert.deepEqual(ziele(WF, 'Anfrage oder Angebot?', 0), ['Angebot merken']);
+	assert.deepEqual(ziele(WF, 'Anfrage oder Angebot?', 1), ['KI-Auftrag bauen']);
+	assert.deepEqual(ziele(WF, 'Anfrage oder Angebot?', 2), ['Je Mail']);
+	assert.deepEqual(ziele(WF, 'Angebot merken', 0), ['Je Mail']);
+	assert.deepEqual(ziele(WF, 'Anfrage?', 1), ['Je Mail']);
+	assert.deepEqual(ziele(WF, 'Anfrage speichern', 0), ['Je Mail']);
+	assert.equal(node(WF, 'Anfrage oder Angebot?').parameters.options.fallbackOutput, 'extra');
+});
+test('Vorlage: Nachfass-Schleife kehrt auf jedem Weg zurück', () => {
+	assert.deepEqual(ziele(WF, 'Je Angebot', 1), ['Antwortsuche vorbereiten']);
+	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 0), ['Änderung (Daten)']);
+	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 1), ['Nachfass-Text bauen']);
+	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 2), ['Je Angebot']);
+	assert.deepEqual(ziele(WF, 'Nachfassen (Daten)', 0), ['Änderung (Daten)']);
+	assert.deepEqual(ziele(WF, 'Vorgang aktualisieren', 0), ['Je Angebot']);
+});
+test('Vorlage: Data Table hb_vorgaenge, immer mit kunde_id', () => {
+	for (const n of WF.nodes.filter((x) => x.type === 'n8n-nodes-base.dataTable')) {
+		assert.equal(n.parameters.dataTableId.value, 'hb_vorgaenge', n.name);
+		if (n.parameters.operation !== 'insert') assert.ok(n.parameters.filters.conditions.some((x) => x.keyName === 'kunde_id'), n.name);
+	}
+});
+test('Vorlage: Entwürfe tragen die eigene Mail-Eigenschaft (nie als Angebot/Anfrage zählen)', () => {
+	assert.match(node(WF, 'Antwort-Entwurf befüllen').parameters.jsonBody, /HB-Vorgang-ID/);
+	assert.match(node(WF, 'Nachfass-Entwurf befüllen').parameters.jsonBody, /HB-Vorgang-ID/);
+	assert.match(node(WF, 'Gesendete lesen').parameters.queryParameters.parameters.find((p) => p.name === '$expand').value, /HB-Vorgang-ID/);
+});
+test('Fehleralarm: Error Trigger → Einstellungen → Config lesen → Meldung bauen → Telegram; Sheet-Fehler stoppt nicht', () => {
+	assert.equal(AL.name, 'Handwerk-Agent – Fehleralarm');
+	assert.deepEqual(ziele(AL, 'Bei Fehler', 0), ['Einstellungen']);
+	assert.deepEqual(ziele(AL, 'Einstellungen', 0), ['Config lesen']);
+	assert.deepEqual(ziele(AL, 'Config lesen', 0), ['Meldung bauen']);
+	assert.deepEqual(ziele(AL, 'Meldung bauen', 0), ['Telegram senden']);
+	assert.equal(node(AL, 'Config lesen').onError, 'continueRegularOutput');
+	assert.equal(node(AL, 'Telegram senden').parameters.additionalFields.appendAttribution, false);
+});
+
+// ================================================================ Code-Nodes der Vorlage
+test('Einstellungen: Platzhalter → Fehler; ausgefüllt → Aufgabe je Zeitplan', async () => {
+	await assert.rejects(lauf(WF, 'Einstellungen'), /unvollständig: kunde_id, sheet_id/);
+	const [m] = await lauf(WF, 'Einstellungen', { code: ausgefuellt(WF), daten: { 'Alle 10 Minuten': {} } });
+	assert.equal(m.aufgabe, 'mails');
+	assert.equal(m.kunde_id, 'mueller-shk');
+	assert.equal(m.sheet_id, SHEET_ID);
+	assert.equal(m.modell, 'gpt-4o-mini');
+	const [n] = await lauf(WF, 'Einstellungen', { code: ausgefuellt(WF), daten: { 'Stündlich': {} } });
+	assert.equal(n.aufgabe, 'nachfassen');
+});
+const EIN = { aufgabe: 'mails', kunde_id: 'mueller-shk', sheet_id: SHEET_ID, modell: 'gpt-4o-mini', jetzt: JETZT };
+test('Kunde laden: Sheet ok → cfg, seit aus dem Speicher der Kopie', async () => {
+	const [k] = await lauf(WF, 'Kunde laden', { input: [sheet()], daten: { Einstellungen: EIN }, speicher: { hb_seit: Date.parse('2026-12-17T08:49:00Z') } });
+	assert.equal(k.aufgabe, 'mails');
+	assert.equal(k.cfg.firmenname, 'Müller SHK GmbH');
+	assert.equal(k.seit, '2026-12-17T08:49:00.000Z');
+	assert.equal(k.modell, 'gpt-4o-mini');
+});
+test('Kunde laden: Aktiv: nein → keine Ausgabe (Lauf endet still)', async () => {
+	assert.deepEqual(await lauf(WF, 'Kunde laden', { input: [sheet({ ...KUNDE, aktiv: false })], daten: { Einstellungen: EIN } }), []);
+});
+test('Kunde laden: Sheet nicht lesbar / Kunde fehlt / unvollständig → Fehler (Alarm)', async () => {
+	await assert.rejects(lauf(WF, 'Kunde laden', { input: [sheet(KUNDE, 403)], daten: { Einstellungen: EIN } }), /Config-Sheet nicht lesbar \(HTTP 403\) – Google-Sheets-Zugang/);
+	await assert.rejects(lauf(WF, 'Kunde laden', { input: [{}], daten: { Einstellungen: EIN } }), /keine Antwort/);
+	await assert.rejects(lauf(WF, 'Kunde laden', { input: [sheet({ ...KUNDE, kunde_id: 'anderer' })], daten: { Einstellungen: EIN } }), /nicht im Config-Sheet/);
+	await assert.rejects(lauf(WF, 'Kunde laden', { input: [sheet({ ...KUNDE, postfach: 'x' })], daten: { Einstellungen: EIN } }), /unvollständig/);
+});
+
+const von = (adresse, name = '') => ({ emailAddress: { address: adresse, name } });
+let nr = 0;
+const mail = (x = {}) => ({ id: `AAMkAD${'x'.repeat(30)}${++nr}`, internetMessageId: `<m${nr}@kunde.example>`, conversationId: `conv-${nr}`, subject: 'Anfrage Heizungstausch', from: von('max.kunde@kunde.example', 'Max Kunde'), toRecipients: [von('angebote@mueller-shk.example')], receivedDateTime: '2026-12-17T08:55:00Z', isDraft: false, body: { contentType: 'text', content: 'Hallo, bitte um ein Angebot für einen neuen Gaskessel.' }, ...x });
+const gesendetMail = (x = {}) => ({ id: `AAMkAG${'y'.repeat(30)}${++nr}`, internetMessageId: `<s${nr}@mueller-shk.example>`, conversationId: `sconv-${nr}`, subject: 'Ihr Angebot Nr. 2026-117', toRecipients: [von('kunde@firma.example', 'Erika Muster')], ccRecipients: [], sentDateTime: '2026-12-14T10:00:00Z', isDraft: false, uniqueBody: { content: 'Angebot gültig bis 31.12.2026, Gesamt 4.800,00 €' }, attachments: [], ...x });
+
+test('Mails einordnen: Angebotszeile mit Frist und Anfrage als typ "mail"', async () => {
+	const m = mail();
+	const o = await lauf(WF, 'Mails einordnen', { daten: { 'Kunde laden': KL, 'Posteingang lesen': { value: [m] }, 'Gesendete lesen': { value: [gesendetMail()] } } });
+	assert.equal(o.length, 2);
+	assert.equal(o[0].typ, 'angebot');
+	assert.equal(o[0].kunde_id, 'mueller-shk');
+	assert.equal(o[0].faellig_am, '2026-12-17T10:00:00.000Z'); // Mo 10 Uhr + 3 Werktage
+	assert.equal(o[0].betrag, 4800);
+	assert.equal(o[0].gueltig_bis, '2026-12-31');
+	assert.ok(!('entwurf_id' in o[0]));
+	assert.equal(o[1].typ, 'mail');
+	assert.equal(o[1].mail.id, m.id);
+});
+test('Mails einordnen: nichts Neues → ein leeres Item (Schleife endet, Zeitpunkt wird gemerkt)', async () => {
+	assert.deepEqual(await lauf(WF, 'Mails einordnen', { daten: { 'Kunde laden': KL, 'Posteingang lesen': {}, 'Gesendete lesen': {} } }), [{ typ: 'leer' }]);
+});
+test('Zeitpunkt merken: speichert Start des Laufs minus 1 Minute', async () => {
+	const s = {};
+	assert.deepEqual(await lauf(WF, 'Zeitpunkt merken', { daten: { 'Kunde laden': KL }, speicher: s }), [{ fertig: true }]);
+	assert.equal(s.hb_seit, Date.parse('2026-12-17T08:59:00Z'));
+});
+
+const kiAntwort = (inhalt) => ({ statusCode: 200, body: { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(inhalt) } }] } });
+const OK = { ist_anfrage: true, grund: 'Angebot erbeten', zusammenfassung: 'Neuer Gaskessel.', dringend: false, name: 'Max Kunde', angaben: [{ name: 'Art der Arbeiten', wert: 'Heizungstausch' }], einleitung: 'Vielen Dank für Ihre Anfrage zum Heizungstausch.' };
+const ENTWURF_ID = 'AAMkADtest' + 'Q'.repeat(40) + '=';
+
+test('KI-Auftrag bauen und KI-Antwort prüfen', async () => {
+	const m = mail();
+	const [b] = await lauf(WF, 'KI-Auftrag bauen', { daten: { 'Kunde laden': KL, 'Je Mail': { mail: m, vorher: null } } });
+	assert.equal(b.body.model, 'gpt-4o-mini');
+	assert.equal(b.body.tools, undefined);
+	const [p] = await lauf(WF, 'KI-Antwort prüfen', { input: [kiAntwort(OK)], daten: { 'Kunde laden': KL, 'Je Mail': { mail: m, vorher: null } } });
+	assert.equal(p.anfrage, true);
+	assert.equal(p.e.art, 'rueckfrage');
+	assert.match(p.e.html, /Guten Tag Max Kunde/);
+	assert.match(p.vorgang_id, /^V-[0-9a-f-]{36}$/);
+	assert.deepEqual((await lauf(WF, 'KI-Antwort prüfen', { input: [kiAntwort({ ...OK, ist_anfrage: false })], daten: { 'Kunde laden': KL, 'Je Mail': { mail: m } } }))[0], { anfrage: false });
+	const [r] = await lauf(WF, 'KI-Antwort prüfen', { input: [kiAntwort(OK)], daten: { 'Kunde laden': KL, 'Je Mail': { mail: m, vorher: { vorgang_id: 'V-alt' } } } });
+	assert.equal(r.vorgang_id, 'V-alt');
+	await assert.rejects(lauf(WF, 'KI-Antwort prüfen', { input: [{ statusCode: 401 }], daten: { 'Kunde laden': KL, 'Je Mail': { mail: m } } }), /401/);
+});
+test('Anfrage (Daten): Zeile mit Entwurf-ID; Entwurf nicht angelegt/befüllt → Fehler (nächster Lauf versucht erneut)', async () => {
+	const m = mail();
+	const k = a.kiErgebnis(kiAntwort(OK), CFG);
+	const p = { anfrage: true, ki: k, e: a.entwurf({ cfg: CFG, ki: k }), vorgang_id: 'V-1' };
+	const d = { 'Kunde laden': KL, 'Je Mail': { mail: m, vorher: null }, 'KI-Antwort prüfen': p, 'Antwort-Entwurf anlegen': { statusCode: 201, body: { id: ENTWURF_ID } } };
+	const [z] = await lauf(WF, 'Anfrage (Daten)', { input: [{ statusCode: 200 }], daten: d });
+	assert.equal(z.entwurf_id, ENTWURF_ID);
+	assert.equal(z.status, 'rueckfrage');
+	assert.equal(z.kunde_id, 'mueller-shk');
+	assert.equal(z.vorgang_id, 'V-1');
+	assert.ok(!('erledigt_am' in z) && !('faellig_am' in z));
+	await assert.rejects(lauf(WF, 'Anfrage (Daten)', { input: [{ statusCode: 404 }], daten: d }), /nicht befüllt werden \(HTTP 404\)/);
+	await assert.rejects(lauf(WF, 'Anfrage (Daten)', { input: [{ statusCode: 200 }], daten: { ...d, 'Antwort-Entwurf anlegen': { statusCode: 403 } } }), /nicht angelegt werden \(HTTP 403\)/);
+});
+
+const ZEILE = { id: 5, vorgang_id: 'V-a', kunde_id: 'mueller-shk', typ: 'angebot', conversation_id: 'sconv-x', message_id: '<s1@mueller-shk.example>', empfaenger: JSON.stringify({ an: [{ adresse: 'kunde@firma.example', name: 'Erika Muster' }], cc: [] }), betreff: 'Ihr Angebot Nr. 2026-117', gesendet_am: '2026-12-14T10:00:00.000Z', faellig_am: '2026-12-17T10:00:00.000Z', nachfass_nr: 0, status: 'offen', gueltig_bis: '2026-12-31', betrag: 4800 };
+const NF = { ...KL, aufgabe: 'nachfassen', jetzt: '2026-12-17T11:00:00.000Z' };
+const leer = { statusCode: 200, body: { value: [] } };
+
+test('Antwortsuche vorbereiten: Filter aus der Zeile', async () => {
+	const [f] = await lauf(WF, 'Antwortsuche vorbereiten', { daten: { 'Je Angebot': ZEILE } });
+	assert.equal(f.filter_verlauf, "conversationId eq 'sconv-x'");
+	assert.match(f.filter_absender, /^receivedDateTime ge 2026-12-14T10:00:00.000Z and \(from\/emailAddress\/address eq 'kunde@firma.example'\)$/);
+	assert.deepEqual(f.empfaenger, ['kunde@firma.example']);
+});
+const entscheide = (verlauf, extra = {}) => lauf(WF, 'Entscheiden', { input: [extra.antworten || leer], daten: { 'Kunde laden': NF, 'Je Angebot': extra.zeile || ZEILE, 'Verlauf lesen': verlauf, 'Antwortsuche vorbereiten': { empfaenger: ['kunde@firma.example'] } } });
+test('Entscheiden: keine Antwort → nachfassen (Runde 1)', async () => {
+	assert.deepEqual((await entscheide(leer))[0], { weg: 'nachfassen', nr: 1 });
+});
+test('Entscheiden: Antwort von extern → speichern (beantwortet)', async () => {
+	const [d] = await entscheide({ statusCode: 200, body: { value: [{ from: von('kunde@firma.example'), receivedDateTime: '2026-12-15T09:00:00Z', subject: 'AW: Ihr Angebot', bodyPreview: 'passt' }] } });
+	assert.equal(d.weg, 'speichern');
+	assert.equal(d.aenderung.status, 'beantwortet');
+	assert.match(d.aenderung.grund, /^antwort über verlauf/);
+});
+test('Entscheiden: Unzustellbar → speichern (beendet); Verlauf nicht lesbar → nichts', async () => {
+	const [u] = await entscheide({ statusCode: 200, body: { value: [{ from: von('MAILER-DAEMON@mx.example'), receivedDateTime: '2026-12-14T10:05:00Z', subject: 'Unzustellbar: Ihr Angebot', bodyPreview: 'Delivery failed' }] } });
+	assert.equal(u.weg, 'speichern');
+	assert.equal(u.aenderung.status, 'beendet');
+	assert.equal(u.aenderung.grund, 'unzustellbar');
+	assert.deepEqual((await entscheide({ statusCode: 500 }))[0], { weg: 'nichts', grund: 'verlauf_nicht_lesbar' });
+});
+test('Nachfass-Text bauen: Nachfass-Satz aus dem Sheet, gültig-bis-Satz, Empfänger', async () => {
+	const [t] = await lauf(WF, 'Nachfass-Text bauen', { daten: { 'Kunde laden': NF, 'Je Angebot': ZEILE, Entscheiden: { weg: 'nachfassen', nr: 1 } } });
+	assert.match(t.html, /Erika Muster/);
+	assert.match(t.html, /Fördermitteln/);
+	assert.match(t.html, /31\.12\.2026/);
+	assert.deepEqual(t.an, [{ emailAddress: { address: 'kunde@firma.example' } }]);
+	assert.equal(t.filter, "internetMessageId eq '<s1@mueller-shk.example>'");
+});
+const nfDaten = (gesucht, angelegt, befuellt) => lauf(WF, 'Nachfassen (Daten)', { input: [befuellt], daten: { 'Kunde laden': NF, 'Je Angebot': ZEILE, 'Angebot-Mail suchen': gesucht, 'Nachfass-Entwurf anlegen': angelegt } });
+test('Nachfassen (Daten): Entwurf angelegt → nachgefasst; Angebots-Mail weg → beendet; HTTP-Fehler → Fehler', async () => {
+	const gefunden = { statusCode: 200, body: { value: [{ id: 'AAMkADangebot' }] } };
+	const [n] = await nfDaten(gefunden, { statusCode: 201, body: { id: ENTWURF_ID } }, { statusCode: 200 });
+	assert.equal(n.grund, 'nachgefasst');
+	assert.equal(n.entwurf_id, ENTWURF_ID);
+	assert.equal(n.nachfass_nr, 1);
+	const [w] = await nfDaten(leer, { statusCode: 404 }, { statusCode: 404 });
+	assert.equal(w.status, 'beendet');
+	assert.equal(w.grund, 'angebots-mail nicht gefunden');
+	await assert.rejects(nfDaten({ statusCode: 401 }, {}, {}), /Angebots-Mail suchen fehlgeschlagen \(HTTP 401\)/);
+	await assert.rejects(nfDaten(gefunden, { statusCode: 500 }, {}), /Nachfass-Entwurf anlegen fehlgeschlagen \(HTTP 500\)/);
+});
+test('Änderung (Daten): je nach Weg dieser Runde', async () => {
+	assert.deepEqual((await lauf(WF, 'Änderung (Daten)', { daten: { Entscheiden: { weg: 'speichern', aenderung: { status: 'beantwortet' } } } }))[0], { status: 'beantwortet' });
+	assert.deepEqual((await lauf(WF, 'Änderung (Daten)', { daten: { Entscheiden: { weg: 'nachfassen', nr: 1 }, 'Nachfassen (Daten)': { grund: 'nachgefasst' } } }))[0], { grund: 'nachgefasst' });
+});
+test('Fällige aufteilen: nur offene, sortiert, höchstens 20', async () => {
+	const zeilen = [...Array(25)].map((_, i) => ({ ...ZEILE, id: i, faellig_am: `2026-12-${String(10 + (i % 7)).padStart(2, '0')}T00:00:00Z` }));
+	const o = await lauf(WF, 'Fällige aufteilen', { input: [...zeilen, { ...ZEILE, id: 99, status: 'beantwortet' }, {}] });
+	assert.equal(o.length, 20);
+	assert.ok(o.every((z, i) => i === 0 || o[i - 1].faellig_am <= z.faellig_am));
+	assert.ok(!o.some((z) => z.id === 99));
+});
+
+// ================================================================ Code-Nodes des Fehleralarms
+const FEHLER = { execution: { id: '4711', url: 'https://test.app.n8n.cloud/workflow/w/executions/4711', error: { message: 'OpenAI: Fehler 500', node: { name: 'KI fragen' } } }, workflow: { id: 'WfMueller1234567', name: 'Handwerk-Agent – mueller-shk' } };
+const ALE = { sheet_id: SHEET_ID, chat_id: '123456789', zone: 'Europe/Berlin', jetzt: JETZT };
+test('Fehleralarm Einstellungen: Platzhalter → Fehler; ausgefüllt → chat_id', async () => {
+	await assert.rejects(lauf(AL, 'Einstellungen'), /unvollständig: sheet_id, telegram_chat_id/);
+	const [e] = await lauf(AL, 'Einstellungen', { code: ausgefuellt(AL) });
+	assert.equal(e.chat_id, '123456789');
+	assert.equal(e.sheet_id, SHEET_ID);
+});
+test('Meldung bauen: Firmenname oben; Sheet nicht lesbar → Workflow-Name; entprellt → nichts', async () => {
+	const s = {};
+	const [m] = await lauf(AL, 'Meldung bauen', { input: [sheet()], daten: { Einstellungen: ALE, 'Bei Fehler': FEHLER }, speicher: s });
+	assert.equal(m.chat_id, '123456789');
+	assert.match(m.text, /^🏢 Müller SHK GmbH\n⚠️ Handwerk-Agent \(mueller-shk\)/);
+	assert.match(m.text, /Schritt: KI fragen/);
+	assert.match(m.text, /Ausführung: 4711/);
+	assert.deepEqual(await lauf(AL, 'Meldung bauen', { input: [sheet()], daten: { Einstellungen: ALE, 'Bei Fehler': FEHLER }, speicher: s }), []);
+	const [o] = await lauf(AL, 'Meldung bauen', { input: [{ error: 'kaputt' }], daten: { Einstellungen: ALE, 'Bei Fehler': FEHLER } });
+	assert.match(o.text, /^🏢 Handwerk-Agent – mueller-shk\n/);
+	assert.match(o.text, /Config-Sheet war nicht lesbar/);
+});

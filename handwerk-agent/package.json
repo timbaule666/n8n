@@ -1,0 +1,17 @@
+{
+  "name": "handwerk-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Handwerk-Agent (Anfragen & Angebote für Handwerk und Bau): config-driven, je Kunde eine n8n-Kopie",
+  "scripts": {
+    "test": "node --test 'test/**/*.test.js'",
+    "build": "node tools/build.js",
+    "check": "node tools/build.js && node tools/validate.js && node --test 'test/**/*.test.js'"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "luxon": "3.7.2"
+  }
+}

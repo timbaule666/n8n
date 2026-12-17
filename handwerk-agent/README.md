@@ -1,0 +1,38 @@
+# Handwerk-Agent
+
+Anfragen & Angebote für Handwerk und Bau (SHK, Elektro, Dachdecker, Metallbau, Fensterbau, Trockenbau).
+Config-driven, je Kunde eine eigene n8n-Kopie. Aufbau: siehe [ARCHITEKTUR.md](ARCHITEKTUR.md).
+
+## Stufe 1 (dieser Stand)
+
+- **Anfragen:** Posteingang alle 10 Minuten → KI (OpenAI, ohne Tools) liest die Angaben aus →
+  Rückfrage-Entwurf (Pflichtangabe fehlt, höchstens 3 Fragen aus dem Sheet) oder Antwort-Entwurf in Outlook.
+  Antwortet der Kunde auf die Rückfrage, wird neu ausgewertet.
+- **Angebote:** Gesendete Elemente → Angebot erkannt (Wörter aus „Angebot erkennen“) → gemerkt mit Frist
+  (Werktage inkl. Feiertage/Bundesland oder Kalendertage, früher bei „gültig bis“).
+- **Nachfassen:** stündlich 6–19 Uhr → Antwort gekommen? Sonst Nachfass-Entwurf mit Nachfass-Satz aus dem Sheet.
+- **Fehler:** gemeinsamer Fehler-Workflow → Telegram, erste Zeile Firmenname.
+- Es wird **nie** gesendet, nur Entwürfe. Outlook-Kategorien und Teams kommen in der nächsten Stufe.
+
+## Inhalt
+
+| Pfad | Zweck |
+|---|---|
+| `src/config.js` | Google Sheet lesen und prüfen (Blätter Regeln und Kunden, alles untereinander) |
+| `src/agent.js` | Kunde laden, Zeitfenster, Mails einordnen, KI-Auftrag/-Ergebnis, Entwurf |
+| `src/angebote.js`, `src/ipsVerlauf.js` | Antwort-Erkennung, Nachfass-Text |
+| `src/ipsAngebot.js`, `src/fristen.js`, `src/entwurf.js` | Werktage, Feiertage, „gültig bis“, Textbausteine |
+| `src/alarm.js` | Telegram-Meldung des Fehler-Workflows |
+| `src/vorlage.js` | Startinhalt für das Sheet (Regeln je Gewerk, Kunden-Abschnitt) |
+| `workflows-src/` | Workflow-Quellen (Vorlage, Fehleralarm) |
+| `workflows/` | gebaute JSONs (`npm run build`), Module sind in die Code-Nodes eingebettet |
+
+## Befehle
+
+```
+npm install
+npm run check   # bauen + prüfen + Tests
+```
+
+Die gebauten Workflows enthalten nur Platzhalter (`<kunde-id>`, `<sheet-id>`, `<chat-id>`) und keine Zugänge;
+die werden beim Einspielen in n8n gesetzt.
