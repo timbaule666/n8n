@@ -31,7 +31,7 @@ Config-driven, je Kunde eine eigene n8n-Kopie. Aufbau: siehe [ARCHITEKTUR.md](AR
 
 ```
 npm install
-npm run check   # bauen + prüfen + Tests
+npm run check   # bauen + prüfen + Tests (10.022 Unit Tests)
 ```
 
 Die gebauten Workflows enthalten nur Platzhalter (`<kunde-id>`, `<sheet-id>`, `<chat-id>`) und keine Zugänge;
