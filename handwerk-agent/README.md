@@ -36,3 +36,11 @@ npm run check   # bauen + prüfen + Tests
 
 Die gebauten Workflows enthalten nur Platzhalter (`<kunde-id>`, `<sheet-id>`, `<chat-id>`) und keine Zugänge;
 die werden beim Einspielen in n8n gesetzt.
+
+## Wichtig beim Einrichten
+
+- **Der Fehleralarm muss veröffentlicht (aktiv) sein.** n8n startet einen Fehler-Workflow nur in seiner
+  veröffentlichten Version; ohne Veröffentlichung kommt kein Telegram-Alarm (live geprüft).
+- Neuer Kunde: Abschnitt `# Kunde: <kunde-id>` im Blatt „Kunden“ anlegen (Gewerk eintragen), Vorlage
+  duplizieren, als „Handwerk-Agent – <kunde-id>“ benennen, im Node „Einstellungen“ die `kunde_id` setzen,
+  veröffentlichen. Die Regeln kommen über das Gewerk aus dem Blatt „Regeln“.
