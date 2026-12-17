@@ -19,8 +19,8 @@ test('Aufbau: Name mit IPS-Präfix', () => {
 	assert.equal(wf.name, 'IPS Angebotsüberwachung');
 });
 
-test('Aufbau: 48 Nodes, alle Namen eindeutig', () => {
-	assert.equal(wf.nodes.length, 48);
+test('Aufbau: 50 Nodes, alle Namen eindeutig', () => {
+	assert.equal(wf.nodes.length, 50);
 	assert.equal(new Set(wf.nodes.map((n) => n.name)).size, wf.nodes.length);
 });
 

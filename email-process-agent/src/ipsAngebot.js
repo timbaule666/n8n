@@ -1,7 +1,8 @@
 'use strict';
 // IPS Angebotsüberwachung: das Angebot verstehen und berichten.
 // - Betrag und "gültig bis" aus dem neuen Teil der Angebots-Mail lesen (feste Regeln, ohne KI)
-// - Frist: vor Ablauf der Gültigkeit nachfassen; große Angebote früher (Einstellung grosse_angebote)
+// - Frist: in Werktagen (Feiertage je Bundesland, freie Tage) oder Kalendertagen; vor Ablauf der Gültigkeit
+//   nachfassen; große Angebote früher (Einstellung grosse_angebote)
 // - Satz zur Gültigkeit für den Nachfass-Entwurf, Zusatzzeilen für die Teams-Karte
 // - Wochenbericht (Adaptive Card) aus den Zeilen der Tabelle ips_angebote
 // Gespeichert werden nur Betrag und Datum, kein Mailtext.
@@ -144,26 +145,137 @@ function tageFuer(cfg, betrag, tage) {
 	return tage;
 }
 
+// ---------------------------------------------------------------- Werktage (Feiertage, freie Tage)
+const BUNDESLAENDER = ['BW', 'BY', 'BE', 'BB', 'HB', 'HH', 'HE', 'MV', 'NI', 'NW', 'RP', 'SL', 'SN', 'ST', 'SH', 'TH'];
+
+/** Zählt die Frist in Werktagen? Nur bei frist_art 'werktage' (fehlt das Feld: Kalendertage wie bisher). */
+function inWerktagen(cfg) {
+	return !!cfg && cfg.frist_art === 'werktage';
+}
+
+function uhrzeit(s, d) {
+	const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(text(s));
+	return m ? { hour: Number(m[1]), minute: Number(m[2]) } : d;
+}
+
+function arbeitstage(cfg) {
+	const t = cfg && cfg.geschaeftszeiten && cfg.geschaeftszeiten.tage;
+	const l = Array.isArray(t) ? t.map(Number).filter((x) => Number.isInteger(x) && x >= 1 && x <= 7) : [];
+	return l.length ? l : [1, 2, 3, 4, 5];
+}
+
+/** freie_tage für ein Jahr: 'MM-DD' gilt jedes Jahr, 'YYYY-MM-DD' nur in diesem Jahr. */
+function freieTage(cfg, jahr) {
+	const l = (cfg && Array.isArray(cfg.freie_tage) ? cfg.freie_tage : []).map(text);
+	return l.map((x) => (/^\d{2}-\d{2}$/.test(x) ? `${jahr}-${x}` : x)).filter((x) => x.startsWith(`${jahr}-`) && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(x));
+}
+
 /**
- * Fälligkeit des ersten Nachfassens. Normal nach `tage` (bei großen Angeboten früher). Steht "gültig bis" im Angebot
- * und läuft es vorher ab, wird `vor_ablauf_tage` (Standard 2) Tage vor Ablauf um 12 Uhr nachgefasst, aber nie früher
- * als einen Tag nach dem Versand (dann bleibt es bei der normalen Frist).
- * @param p.faelligAm angebote.faelligAm (Geschäftszeiten)
+ * Ist der Tag (Luxon-Datum in der Zeitzone des Kunden) ein Werktag? Wochentag aus geschaeftszeiten.tage,
+ * kein gesetzlicher Feiertag (bundesweit, mit bundesland auch regional), kein freier Tag (freie_tage).
+ * @param feiertage fristen.feiertage(jahr, region, zusaetzliche) → { 'YYYY-MM-DD': Name }; ohne: nur freie_tage
+ */
+function istWerktag(tag, cfg, feiertage, cache = {}) {
+	if (!arbeitstage(cfg).includes(tag.weekday)) return false;
+	const j = tag.year;
+	if (!cache[j]) {
+		const frei = freieTage(cfg, j);
+		const region = BUNDESLAENDER.includes(text(cfg && cfg.bundesland).toUpperCase()) ? text(cfg.bundesland).toUpperCase() : '';
+		const liste = {};
+		if (typeof feiertage === 'function') Object.assign(liste, feiertage(j, region, []));
+		for (const f of frei) liste[f] = 'frei';
+		cache[j] = liste;
+	}
+	return !cache[j][tag.toISODate()];
+}
+
+function inGeschaeftszeit(t, cfg) {
+	const g = (cfg && cfg.geschaeftszeiten) || {};
+	const von = uhrzeit(g.von, { hour: 8, minute: 0 });
+	const bis = uhrzeit(g.bis, { hour: 17, minute: 0 });
+	const m = t.hour * 60 + t.minute;
+	if (m > bis.hour * 60 + bis.minute) return t.set({ ...bis, second: 0, millisecond: 0 });
+	if (m < von.hour * 60 + von.minute) return t.set({ ...von, second: 0, millisecond: 0 });
+	return t;
+}
+
+/**
+ * Fällig nach `tage` Werktagen: gleiche Uhrzeit wie der Start, am N-ten Werktag nach dem Starttag; nach
+ * Geschäftsschluss → Geschäftsschluss, vor Geschäftsbeginn → Geschäftsbeginn (am selben Werktag).
+ * Beispiel: Freitag 16 Uhr + 3 Werktage → Mittwoch 16 Uhr; über Ostern zählen Karfreitag und Ostermontag nicht.
+ */
+function faelligWerktage(start, tage, cfg, feiertage) {
+	const c = cfg || {};
+	const DT = luxon();
+	const s = new Date(start);
+	if (!Number.isFinite(s.getTime())) throw new Error(`Ungültiger Zeitpunkt "${start}"`);
+	const n = Math.round(Number(tage));
+	if (!Number.isFinite(n) || n < 0) throw new Error(`Ungültige Tage "${tage}"`);
+	let t = DT.fromJSDate(s).setZone(c.zeitzone || 'Europe/Berlin');
+	const cache = {};
+	let gezaehlt = 0;
+	for (let schutz = 0; gezaehlt < n || (n === 0 && !istWerktag(t, c, feiertage, cache)); schutz++) {
+		if (schutz > 3700) throw new Error('Keine Werktage gefunden (geschaeftszeiten.tage / freie_tage prüfen)');
+		t = t.plus({ days: 1 });
+		if (istWerktag(t, c, feiertage, cache)) gezaehlt++;
+	}
+	return new Date(inGeschaeftszeit(t, c).toMillis()).toISOString();
+}
+
+/** Nachfass-Zeitpunkt vor Ablauf in Werktagen: `vor` Werktage vor gueltig_bis um 12 Uhr (bei 0: letzter Werktag bis dahin). */
+function vorAblaufWerktage(gueltig_bis, vor, cfg, feiertage) {
+	const c = cfg || {};
+	const DT = luxon();
+	let d = DT.fromISO(`${gueltig_bis}T12:00:00`, { zone: c.zeitzone || 'Europe/Berlin' });
+	if (!d.isValid) return null;
+	const cache = {};
+	let gezaehlt = 0;
+	for (let schutz = 0; gezaehlt < vor || (vor === 0 && !istWerktag(d, c, feiertage, cache)); schutz++) {
+		if (schutz > 3700) return null;
+		d = d.minus({ days: 1 });
+		if (istWerktag(d, c, feiertage, cache)) gezaehlt++;
+	}
+	return inGeschaeftszeit(d, c);
+}
+
+/**
+ * Fälligkeit nach `tage`: in Werktagen (frist_art 'werktage', mit Feiertagen) oder wie bisher in Kalendertagen.
+ * @param zeit { faelligAm: angebote.faelligAm, feiertage: fristen.feiertage }
+ */
+function faellig(start, tage, cfg, zeit = {}) {
+	if (inWerktagen(cfg)) return faelligWerktage(start, tage, cfg, zeit.feiertage);
+	return zeit.faelligAm(start, tage, cfg);
+}
+
+/**
+ * Fälligkeit des ersten Nachfassens. Normal nach `tage` (bei großen Angeboten früher), in Werktagen oder Kalendertagen
+ * (frist_art). Steht "gültig bis" im Angebot und läuft es vorher ab, wird `vor_ablauf_tage` (Standard 2) Tage vor
+ * Ablauf um 12 Uhr nachgefasst, aber nie früher als einen Tag nach dem Versand (dann bleibt es bei der normalen Frist).
+ * @param p.faelligAm angebote.faelligAm (Geschäftszeiten, Kalendertage)
+ * @param p.feiertage fristen.feiertage (nur für Werktage)
  * @returns {{ faellig_am: string, wegen: 'normal'|'gross'|'ablauf' }}
  */
-function frist({ start, tage, cfg, gueltig_bis, betrag, faelligAm }) {
+function frist({ start, tage, cfg, gueltig_bis, betrag, faelligAm, feiertage }) {
 	const c = cfg || {};
 	const t = tageFuer(c, betrag, tage);
-	const normal = faelligAm(start, t, c);
+	const werktage = inWerktagen(c);
+	const normal = faellig(start, t, c, { faelligAm, feiertage });
 	const wegen = t < tage ? 'gross' : 'normal';
 	if (!/^\d{4}-\d{2}-\d{2}$/.test(text(gueltig_bis))) return { faellig_am: normal, wegen };
 	const vor = Number.isInteger(Number(c.vor_ablauf_tage)) && Number(c.vor_ablauf_tage) >= 0 ? Number(c.vor_ablauf_tage) : 2;
 	const DT = luxon();
-	const ziel = DT.fromISO(`${gueltig_bis}T12:00:00`, { zone: c.zeitzone || 'Europe/Berlin' }).minus({ days: vor });
-	if (!ziel.isValid) return { faellig_am: normal, wegen };
-	const zielTage = (ziel.toMillis() - new Date(start).getTime()) / TAG_MS;
-	if (zielTage < 1) return { faellig_am: normal, wegen };
-	const vorAblauf = faelligAm(start, zielTage, c);
+	let vorAblauf;
+	if (werktage) {
+		const ziel = vorAblaufWerktage(gueltig_bis, vor, c, feiertage);
+		if (!ziel || (ziel.toMillis() - new Date(start).getTime()) / TAG_MS < 1) return { faellig_am: normal, wegen };
+		vorAblauf = new Date(ziel.toMillis()).toISOString();
+	} else {
+		const ziel = DT.fromISO(`${gueltig_bis}T12:00:00`, { zone: c.zeitzone || 'Europe/Berlin' }).minus({ days: vor });
+		if (!ziel.isValid) return { faellig_am: normal, wegen };
+		const zielTage = (ziel.toMillis() - new Date(start).getTime()) / TAG_MS;
+		if (zielTage < 1) return { faellig_am: normal, wegen };
+		vorAblauf = faelligAm(start, zielTage, c);
+	}
 	return new Date(vorAblauf).getTime() < new Date(normal).getTime() ? { faellig_am: vorAblauf, wegen: 'ablauf' } : { faellig_am: normal, wegen };
 }
 
@@ -287,4 +399,4 @@ function wochenbericht({ zeilen, jetzt, zone, kunde_name }) {
 	return { zahlen, karte };
 }
 
-module.exports = { zahlLesen, betragLesen, gueltigBis, details, tageFuer, frist, nochGueltig, gueltigSatz, kartenZeilen, euro, wochenbericht };
+module.exports = { BUNDESLAENDER, zahlLesen, betragLesen, gueltigBis, details, tageFuer, inWerktagen, freieTage, istWerktag, faelligWerktage, vorAblaufWerktage, faellig, frist, nochGueltig, gueltigSatz, kartenZeilen, euro, wochenbericht };

@@ -7,6 +7,7 @@ const GRAPH = 'https://graph.microsoft.com/v1.0';
 const S = "$('Einstellungen').first().json.cfg";
 const P = `{{ encodeURIComponent(${S}.postfach) }}`;
 const TABELLE = 'ips_angebote';
+const BUNDESLAENDER = ['BW', 'BY', 'BE', 'BB', 'HB', 'HH', 'HE', 'MV', 'NI', 'NW', 'RP', 'SL', 'SN', 'ST', 'SH', 'TH'];
 // Eigene Mail-Eigenschaft für die Nachfass-Entwürfe: nach dem Senden nicht erneut als Angebot zählen.
 const PROP_IPS = 'String {00020329-0000-0000-C000-000000000046} Name IPS-Angebot-ID';
 const VOLL = { response: { response: { fullResponse: true, neverError: true, responseFormat: 'json' } } };
@@ -16,10 +17,10 @@ const EINSTELLUNGEN = {
 	kunde_name: '<Kundenname>',               // steht ganz oben in jeder Telegram-Meldung, z. B. 'Müller Logistik GmbH'
 	kunde_id: '<kunde>',                      // Kürzel, z. B. 'mueller-logistik'
 	postfach: '<postfach@ihre-domain.de>',    // überwachtes Postfach
-	tage: 3,                                  // spätestens nach X Tagen ohne Antwort nachfassen (1–30)
+	tage: 3,                                  // spätestens nach X Tagen ohne Antwort nachfassen (1–30), s. frist_art
 	anzahl: 1,                                // Nachfass-Entwürfe je Angebot (1–3)
 	zeitzone: 'Europe/Berlin',
-	geschaeftszeiten: { tage: [1, 2, 3, 4, 5], von: '08:00', bis: '17:00' }, // Nachfass-Termin nie außerhalb von/bis
+	geschaeftszeiten: { tage: [1, 2, 3, 4, 5], von: '08:00', bis: '17:00' }, // Arbeitstage (1 = Mo … 7 = So); Nachfass-Termin nie außerhalb von/bis
 	sprache: 'de',                            // 'de' oder 'en'
 	anrede_stil: 'Sie',                       // 'Sie' oder 'Du'
 	signatur: 'Mit freundlichen Grüßen\\nIhr Team',
@@ -29,6 +30,9 @@ const EINSTELLUNGEN = {
 	wochenbericht: true,                      // jeden Montag 8 Uhr Wochenbericht in Teams (false = aus)
 	vor_ablauf_tage: 2,                       // steht "gültig bis" im Angebot: so viele Tage vor Ablauf nachfassen (0–14)
 	grosse_angebote: { ab_betrag: 0, tage: 2 }, // ab diesem Betrag in € schon nach "tage" Tagen nachfassen (0 = aus)
+	frist_art: 'werktage',                    // 'werktage' (ohne Wochenende, Feiertage, freie Tage) oder 'kalendertage'
+	bundesland: '',                           // für regionale Feiertage, z. B. 'BY', 'NW' ('' = nur bundesweite)
+	freie_tage: [],                           // zusätzlich frei, z. B. ['12-24', '12-31'] (jedes Jahr) oder ['2027-05-07']
 	kategorien: {
 		offen: { name: 'Angebot offen', farbe: 'preset3' },             // gelb
 		nachgefasst: { name: 'Angebot nachgefasst', farbe: 'preset1' }, // orange
@@ -63,8 +67,9 @@ module.exports = function () {
 		'**Ablauf:** Neue Mail in „Gesendete Elemente“ → je Mail ein Einzelaufruf (erfassen): Angebot? → merken + Kategorie „Angebot offen“. Stündlich → fällige Angebote → je Angebot ein Einzelaufruf (nachfassen): Antwort von außerhalb der Firma seit dem Angebot (keine Abwesenheitsnotiz)? → „Angebot beantwortet“; Unzustellbar-Meldung → Teams-Hinweis, kein Nachfassen; schon selbst nachgefasst → Frist ab dieser Mail; sonst Entwurf + Teams + „Angebot nachgefasst“.',
 		'**Meldung an den Betreiber (Telegram):** Fehler im Ablauf (Error Trigger „Bei Fehler“ im selben Workflow), jede Stunde Prüfung, ob Postfach und Teams-Kanal erreichbar sind (Zugang abgelaufen?). Nur technische Fehler, keine Meldungen zu Angeboten. Gleiche Meldungen werden entprellt.',
 		'**Angebot verstehen:** Betrag und „gültig bis“ werden aus dem Angebot gelesen (feste Regeln). Läuft die Gültigkeit vor der normalen Frist ab, wird vor_ablauf_tage Tage vorher nachgefasst; der Entwurf nennt die Gültigkeit, die Teams-Karte Wert und Gültigkeit. Große Angebote (grosse_angebote) früher nachfassen. **Wochenbericht:** jeden Montag 8 Uhr in Teams (Vorwoche: verschickt, beantwortet, davon nach dem Nachfassen, offen, Angebotswerte).',
-		'**Logik:** src/angebote.js (Erkennung, Fälligkeit in Kalendertagen innerhalb der Geschäftszeiten, Nachfass-Text, Teams-Text). Mails aus der eigenen Firma, Abwesenheitsnotizen und Unzustellbar-Meldungen zählen nie als Antwort.',
-	].join('\n'), { breite: 980, hoehe: 420 });
+		'**Antwort erkennen:** Mailverlauf, Mails der Empfänger, Antworten per In-Reply-To-Kopfzeile (auch bei geändertem Betreff oder neuem Verlauf) und Betreff-Suche (Angebotsnummer bzw. Kern-Betreff ohne AW/RE/WG; nur von Empfängern oder aus deren Firmen-Domain). **Fristen:** frist_art „werktage“ zählt ohne Wochenende, gesetzliche Feiertage (bundesweit, mit bundesland regional) und freie_tage.',
+		'**Logik:** src/angebote.js (Erkennung, Nachfass-Text, Teams-Text), src/ipsAngebot.js (Betrag, Gültigkeit, Werktage), src/ipsVerlauf.js (Thread/Betreff), src/fristen.js (Feiertage). Mails aus der eigenen Firma, Abwesenheitsnotizen und Unzustellbar-Meldungen zählen nie als Antwort.',
+	].join('\n'), { breite: 980, hoehe: 520 });
 
 	// ---------------------------------------------------------------- Auslöser und Einstellungen
 	const gesendet = wf.node('Neue Mail in Gesendete Elemente', 'n8n-nodes-base.microsoftOutlookTrigger', [0, -300], {
@@ -106,6 +111,11 @@ if (E.wochenbericht !== undefined && typeof E.wochenbericht !== 'boolean') fehle
 if (E.vor_ablauf_tage !== undefined && (!Number.isInteger(E.vor_ablauf_tage) || E.vor_ablauf_tage < 0 || E.vor_ablauf_tage > 14)) fehler.push('vor_ablauf_tage (0–14)');
 const g = E.grosse_angebote;
 if (g !== undefined && (!g || typeof g !== 'object' || typeof g.ab_betrag !== 'number' || !(g.ab_betrag >= 0) || (g.ab_betrag > 0 && (!Number.isInteger(g.tage) || g.tage < 1 || g.tage > 30)))) fehler.push('grosse_angebote');
+if (E.frist_art !== undefined && !['werktage', 'kalendertage'].includes(E.frist_art)) fehler.push("frist_art ('werktage'/'kalendertage')");
+if (E.bundesland !== undefined && E.bundesland !== '' && !${JSON.stringify(BUNDESLAENDER)}.includes(String(E.bundesland).toUpperCase())) fehler.push('bundesland (z. B. BY, NW)');
+if (E.freie_tage !== undefined && (!Array.isArray(E.freie_tage) || E.freie_tage.some((x) => !/^(\\d{4}-)?(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$/.test(String(x))))) fehler.push("freie_tage (['MM-TT'] oder ['JJJJ-MM-TT'])");
+const gt = E.geschaeftszeiten && E.geschaeftszeiten.tage;
+if (gt !== undefined && (!Array.isArray(gt) || !gt.length || gt.some((x) => !Number.isInteger(x) || x < 1 || x > 7))) fehler.push('geschaeftszeiten.tage (1–7)');
 for (const k of ['offen', 'nachgefasst', 'beantwortet']) if (!E.kategorien || !E.kategorien[k] || !String(E.kategorien[k].name || '').trim()) fehler.push('kategorien.' + k);
 if (fehler.length) throw new Error('Einstellungen unvollständig: ' + fehler.join(', '));
 const cfg = { ...E, postfach: E.postfach.toLowerCase(), ki_hinweistext: '', angebote: { aktiv: true, tage: E.tage, anzahl: E.anzahl } };
@@ -221,7 +231,7 @@ return [{ json: { chat_id: String(e.cfg.telegram_chat_id), text: t } }];
 	const gemerkte = wf.tabelle('Gemerkte Angebote lesen', [1120, 100], 'get', TABELLE, {
 		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['conversation_id', 'eq', "={{ $('Gesendete Mail laden').first().json.conversationId || '__kein_verlauf__' }}"]],
 	}, { alwaysOutputData: true, executeOnce: true });
-	const pruefen = wf.code('Angebot prüfen', [1340, 100], ['angebote', 'ipsAngebot'], `
+	const pruefen = wf.code('Angebot prüfen', [1340, 100], ['angebote', 'fristen', 'ipsAngebot'], `
 const c = ${S};
 const mail = $('Gesendete Mail laden').first().json;
 const a = $('Anhänge auflisten').first().json || {};
@@ -233,7 +243,7 @@ if (!p.erfassen) return [];
 const z = angebote.neueZeile({ kunde_id: c.kunde_id, mail, empfaenger: p.empfaenger, angebote: c.angebote, cfg: c, angebot_id: 'A-' + require('crypto').randomUUID() });
 // Angebot verstehen: Betrag und "gültig bis" (nur aus dem neuen Teil der Mail), Frist vor Ablauf bzw. früher bei großen Angeboten.
 const d = ipsAngebot.details({ betreff: mail.subject, inhalt: (mail.uniqueBody && mail.uniqueBody.content) || '', gesendet_am: z.gesendet_am, zone: c.zeitzone });
-const f = ipsAngebot.frist({ start: z.gesendet_am, tage: c.angebote.tage, cfg: c, gueltig_bis: d.gueltig_bis, betrag: d.betrag, faelligAm: angebote.faelligAm });
+const f = ipsAngebot.frist({ start: z.gesendet_am, tage: c.angebote.tage, cfg: c, gueltig_bis: d.gueltig_bis, betrag: d.betrag, faelligAm: angebote.faelligAm, feiertage: fristen.feiertage });
 return [{ json: { ...z, betrag: d.betrag, gueltig_bis: d.gueltig_bis || '', faellig_am: f.faellig_am } }];
 `);
 	const merken = wf.tabelle('Angebot merken', [1560, 100], 'insert', TABELLE);
@@ -242,7 +252,7 @@ return [{ json: { ...z, betrag: d.betrag, gueltig_bis: d.gueltig_bis || '', fael
 	const lesen = wf.tabelle('Angebot lesen', [680, 400], 'get', TABELLE, {
 		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['angebot_id', 'eq', "={{ $json.angebot_id || '__kein_angebot__' }}"]],
 	}, { alwaysOutputData: true });
-	const vorbereiten = wf.code('Antwortsuche vorbereiten', [900, 400], ['angebote'], `
+	const vorbereiten = wf.code('Antwortsuche vorbereiten', [900, 400], ['angebote', 'ipsVerlauf'], `
 const z = $input.first().json || {};
 if (z.id === undefined || z.status !== 'offen') return [];
 const e = angebote.empfaengerLesen(z);
@@ -250,7 +260,10 @@ const q = (s) => String(s || '').replace(/'/g, "''");
 const seit = new Date(z.gesendet_am).toISOString();
 const absender = [...e.an, ...e.cc].map((r) => String(r.adresse || '').toLowerCase()).filter((x) => /^[^@\\s']+@[^@\\s']+$/.test(x)).slice(0, 10);
 const von = absender.length ? absender.map((x) => "from/emailAddress/address eq '" + q(x) + "'").join(' or ') : "from/emailAddress/address eq 'niemand@example.invalid'";
-return [{ json: { filter_verlauf: "conversationId eq '" + q(z.conversation_id) + "'", filter_absender: 'receivedDateTime ge ' + seit + ' and (' + von + ')' } }];
+// Antworten außerhalb des Verlaufs: per In-Reply-To-Kopfzeile und per Betreff (Angebotsnummer bzw. Kern-Betreff).
+const kopf = ipsVerlauf.kopfzeilenFilter(z.angebot_message_id) || "singleValueExtendedProperties/any(ep: ep/id eq 'String 0x1042' and ep/value eq 'keine-id@example.invalid')";
+const wort = ipsVerlauf.suchbegriff(z.betreff);
+return [{ json: { filter_verlauf: "conversationId eq '" + q(z.conversation_id) + "'", filter_absender: 'receivedDateTime ge ' + seit + ' and (' + von + ')', filter_kopfzeile: kopf, suche_betreff: wort ? '"subject:' + wort + '"' : '', empfaenger: absender } }];
 `);
 	const verlauf = graph(wf, 'Verlauf lesen', [1120, 400], 'GET', `=${GRAPH}/users/${P}/messages`, {
 		query: { $filter: '={{ $json.filter_verlauf }}', $select: 'from,receivedDateTime,sentDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '100' },
@@ -260,7 +273,15 @@ return [{ json: { filter_verlauf: "conversationId eq '" + q(z.conversation_id) +
 		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_absender }}", $select: 'from,receivedDateTime,isDraft,subject,bodyPreview', $top: '50' },
 		node: { retryOnFail: false, executeOnce: true },
 	}, VOLL);
-	const entscheiden = wf.code('Entscheiden', [1560, 400], ['angebote', 'ipsAngebot'], `
+	const kopfzeile = graph(wf, 'Antworten per Kopfzeile lesen', [1120, 600], 'GET', `=${GRAPH}/users/${P}/messages`, {
+		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_kopfzeile }}", $select: 'from,receivedDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '50' },
+		node: { retryOnFail: false, executeOnce: true },
+	}, VOLL);
+	const betreffSuche = graph(wf, 'Betreff-Suche lesen', [1340, 600], 'GET', `=${GRAPH}/users/${P}/messages`, {
+		query: { $search: "={{ $('Antwortsuche vorbereiten').first().json.suche_betreff || '\"subject:keinsuchbegriffvorhanden\"' }}", $select: 'from,receivedDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '50' },
+		node: { retryOnFail: false, executeOnce: true },
+	}, VOLL);
+	const entscheiden = wf.code('Entscheiden', [1560, 400], ['angebote', 'fristen', 'ipsAngebot', 'ipsVerlauf'], `
 const c = ${S};
 const z = $('Angebot lesen').first().json;
 const jetzt = $('Einstellungen').first().json.jetzt;
@@ -269,17 +290,24 @@ const v = lesen($('Verlauf lesen').first().json);
 // Verlauf nicht lesbar: lieber nichts tun als ungeprüft nachfassen; der nächste Lauf versucht es erneut.
 if (!v) return [];
 const a = lesen($input.first().json) || [];
+const optional = (n) => { try { return lesen($(n).first().json) || []; } catch (x) { return []; } };
+const vorb = (() => { try { return $('Antwortsuche vorbereiten').first().json || {}; } catch (x) { return {}; } })();
+// Zusätzlich: Antworten per In-Reply-To-Kopfzeile und per Betreff (auch bei geändertem Betreff / neuem Verlauf).
+// Nicht lesbar (z. B. Suche nicht verfügbar): dann zählen nur Verlauf und Empfänger wie bisher.
+const t = ipsVerlauf.treffer({ betreff: z.betreff, empfaenger: vorb.empfaenger || [], postfach: c.postfach, kopfzeile: optional('Antworten per Kopfzeile lesen'), betreffSuche: optional('Betreff-Suche lesen') });
+const auswerten = (messages) => angebote.verlaufAuswerten({ messages, postfach: c.postfach, seit: z.gesendet_am });
+const m = ipsVerlauf.zusammenfuehren({ quellen: { verlauf: v, kopfzeile: t.kopfzeile, empfaenger: a, betreff: t.betreff }, auswerten });
 // Echte Antwort = Mail von außerhalb der Firma (keine Abwesenheitsnotiz, keine Unzustellbar-Meldung, kein Kollege).
-const r = angebote.verlaufAuswerten({ messages: [...v, ...a], postfach: c.postfach, seit: z.gesendet_am });
+const r = auswerten(m.messages);
 const d = angebote.entscheiden({ zeile: z, angebote: c.angebote, jetzt, beantwortet: r.antwort });
-if (d.weg === 'beantwortet') return [{ json: { weg: 'speichern', grund: d.grund, kategorie: 'beantwortet', aenderung: { status: angebote.STATUS.BEANTWORTET, grund: d.grund, ...angebote.abschluss(jetzt, c.aufbewahrung_tage) } } }];
+if (d.weg === 'beantwortet') return [{ json: { weg: 'speichern', grund: d.grund, antwort_ueber: m.antwort_ueber, kategorie: 'beantwortet', aenderung: { status: angebote.STATUS.BEANTWORTET, grund: d.grund, ...angebote.abschluss(jetzt, c.aufbewahrung_tage) } } }];
 if (d.weg === 'beenden') return [];
 // Angebot kam zurück (Unzustellbar-Meldung): melden, nicht nachfassen.
 if (r.unzustellbar) return [{ json: { weg: 'unzustellbar', grund: 'unzustellbar', kategorie: null, aenderung: { status: angebote.STATUS.BEENDET, grund: 'unzustellbar', ...angebote.abschluss(jetzt, c.aufbewahrung_tage) } } }];
 if (d.weg !== 'nachfassen') return [];
 // Ein Mitarbeiter hat schon selbst nachgefasst: Frist ab dieser Mail neu rechnen.
 if (r.letzteEigene) {
-	const neu = angebote.faelligAm(r.letzteEigene, ipsAngebot.tageFuer(c, z.betrag, c.angebote.tage), c);
+	const neu = ipsAngebot.faellig(r.letzteEigene, ipsAngebot.tageFuer(c, z.betrag, c.angebote.tage), c, { faelligAm: angebote.faelligAm, feiertage: fristen.feiertage });
 	if (new Date(neu).getTime() > new Date(jetzt).getTime()) return [{ json: { weg: 'speichern', grund: 'selbst_nachgefasst', kategorie: null, aenderung: { faellig_am: neu, grund: 'selbst_nachgefasst' } } }];
 }
 return [{ json: { weg: 'nachfassen', grund: d.grund, nr: Number(z.nachfass_nr || 0) + 1 } }];
@@ -367,13 +395,18 @@ return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payl
 		options: { ...VOLL, timeout: 20000 },
 	}, { onError: 'continueRegularOutput', alwaysOutputData: true });
 
-	const fortDaten = wf.code('Fortschreiben (Daten)', [3320, 520], ['angebote', 'ipsAngebot'], `
+	const fortDaten = wf.code('Fortschreiben (Daten)', [3320, 520], ['angebote', 'fristen', 'ipsAngebot'], `
 const c = ${S};
 const z = $('Angebot lesen').first().json;
 const t = $input.first().json || {};
 const teamsOk = Number(t.statusCode) === 201;
 // Der Entwurf liegt im Postfach; die Runde zählt auch, wenn Teams nicht erreichbar war (kein stündlicher Neuversuch).
-return [{ json: { ...angebote.nachNachfassen({ zeile: z, angebote: { ...c.angebote, tage: ipsAngebot.tageFuer(c, z.betrag, c.angebote.tage) }, cfg: c, jetzt: $('Einstellungen').first().json.jetzt, entwurf_id: $('Meldung bauen').first().json.entwurf_id, aufbewahrung_tage: c.aufbewahrung_tage }), grund: teamsOk ? '' : 'teams_fehlgeschlagen' } }];
+const jetzt = $('Einstellungen').first().json.jetzt;
+const tage = ipsAngebot.tageFuer(c, z.betrag, c.angebote.tage);
+const n = angebote.nachNachfassen({ zeile: z, angebote: { ...c.angebote, tage }, cfg: c, jetzt, entwurf_id: $('Meldung bauen').first().json.entwurf_id, aufbewahrung_tage: c.aufbewahrung_tage });
+// Nächste Runde in Werktagen (frist_art), sonst wie bisher.
+if (n.faellig_am) n.faellig_am = ipsAngebot.faellig(jetzt, tage, c, { faelligAm: angebote.faelligAm, feiertage: fristen.feiertage });
+return [{ json: { ...n, grund: teamsOk ? '' : 'teams_fehlgeschlagen' } }];
 `);
 	const fort = wf.tabelle('Angebot fortschreiben', [3540, 520], 'update', TABELLE, {
 		bedingungen: [['id', 'eq', "={{ $('Angebot lesen').first().json.id }}"], ['status', 'eq', 'offen']],
@@ -452,7 +485,7 @@ return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payl
 	wf.kette(fehlerMeldung, telegram);
 	wf.kette(faellig, aufteilen, einzeln);
 	wf.kette(mailLaden, anhaenge, gemerkte, pruefen, merken, katBestimmen);
-	wf.kette(lesen, vorbereiten, verlauf, antworten, entscheiden, antwortWeiche);
+	wf.kette(lesen, vorbereiten, verlauf, kopfzeile, betreffSuche, antworten, entscheiden, antwortWeiche);
 	wf.verbinde(antwortWeiche, abschlussDaten, 0);
 	wf.verbinde(antwortWeiche, textBauen, 1);
 	wf.verbinde(antwortWeiche, unzMeldung, 2);
