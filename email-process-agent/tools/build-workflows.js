@@ -51,6 +51,7 @@ const M2 = [
 	['ips-angebotsueberwachung', 'IPS_Angebotsueberwachung.json'],
 	// Handwerk-Agent (config-driven): Startpunkt für alle Kunden
 	['hb-startpunkt', 'HB_Startpunkt.json'],
+	['hb-kunde', 'HB_Kunde.json'],
 	// Teams-Kanäle je Meldungsart, Log-Karte, PLZ-Verzeichnis
 	['sw-plz-nachschlagen', 'EPA_SW_PLZ_nachschlagen.json'],
 	['sw-log-karte', 'EPA_SW_Log-Karte.json'],

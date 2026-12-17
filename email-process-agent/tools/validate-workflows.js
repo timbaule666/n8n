@@ -32,7 +32,7 @@ function pruefeWorkflow(json, alleNamen) {
 		}
 		if (n.type === 'n8n-nodes-base.dataTable') {
 			const t = n.parameters.dataTableId;
-			if (!t || t.mode !== 'name' || !/^(epa|ips)_[a-z_]+$/.test(t.value)) fehler.push(`${n.name}: Data Table muss per Name (epa_… oder ips_…) referenziert sein`);
+			if (!t || t.mode !== 'name' || !/^(epa|ips|hb)_[a-z_]+$/.test(t.value)) fehler.push(`${n.name}: Data Table muss per Name (epa_…, ips_… oder hb_…) referenziert sein`);
 			if (['update', 'upsert', 'deleteRows'].includes(n.parameters.operation) && !(n.parameters.filters && n.parameters.filters.conditions.length)) fehler.push(`${n.name}: ${n.parameters.operation} ohne Bedingung`);
 			if (n.parameters.operation === 'deleteRows' && n.parameters.matchType !== 'allConditions') fehler.push(`${n.name}: Löschen nur mit "alle Bedingungen"`);
 		}
@@ -45,7 +45,9 @@ function pruefeWorkflow(json, alleNamen) {
 			const p = n.parameters;
 			if (p.authentication !== 'predefinedCredentialType' || !p.nodeCredentialType) fehler.push(`${n.name}: HTTP-Aufruf ohne vordefiniertes Credential`);
 			if (/[?&](api[_-]?key|token|access_token)=/i.test(String(p.url))) fehler.push(`${n.name}: Secret in der URL`);
-			if (p.sendHeaders) fehler.push(`${n.name}: eigene Header (Secrets nur über Credentials)`);
+			// Eigene Header nur ohne Geheimnisse (z. B. Prefer für Graph); Secrets nur über Credentials.
+			const erlaubt = ['prefer'];
+			if (p.sendHeaders && ((p.headerParameters && p.headerParameters.parameters) || [{}]).some((h) => !erlaubt.includes(String(h.name || '').toLowerCase()))) fehler.push(`${n.name}: eigene Header (Secrets nur über Credentials)`);
 		}
 		if (n.type === 'n8n-nodes-base.microsoftTeams' && !(n.parameters.options && n.parameters.options.includeLinkToWorkflow === false)) {
 			fehler.push(`${n.name}: Teams-Nachricht ohne includeLinkToWorkflow=false`);
