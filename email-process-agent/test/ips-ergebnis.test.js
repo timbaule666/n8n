@@ -258,14 +258,29 @@ test('wochenbericht: liefert Zeitraum (von/bis) der Vorwoche', () => {
 // ================================================================ Nodes
 const webhook = (q, body = {}) => ({ headers: {}, params: {}, query: q, body, webhookUrl: `${BASIS}/webhook/ips-ergebnis-test-kunde`, executionMode: 'production' });
 test('Einstellungen: Aufruf über Ergebnis-Link → weg ergebnis mit gelesener Anfrage', async () => {
-	const [o] = await h.einstellungen(wf, { daten: { 'Ergebnis-Link': webhook({ a: AID, e: 'gewonnen', t: TOKEN }) } });
+	const w = webhook({ a: AID, e: 'gewonnen', t: TOKEN });
+	const [o] = await h.einstellungen(wf, { daten: { 'Ergebnis-Link': w }, input: [w] });
 	assert.equal(o.weg, 'ergebnis');
 	assert.equal(o.anfrage.gueltig, true);
 	assert.equal(o.anfrage.hash, HASH);
 });
 test('Einstellungen: Ergebnis-Link mit Müll → weg ergebnis, ungültig', async () => {
-	const [o] = await h.einstellungen(wf, { daten: { 'Ergebnis-Link': webhook({ a: 'x' }) } });
+	const w = webhook({ a: 'x' });
+	const [o] = await h.einstellungen(wf, { daten: { 'Ergebnis-Link': w }, input: [w] });
 	assert.equal(o.anfrage.gueltig, false);
+});
+test('Einstellungen: POST kommt über den zweiten Webhook-Ausgang – Anfrage wird aus $input gelesen (Live-Fehler)', async () => {
+	// In n8n liefert $('Ergebnis-Link').first() nur Ausgang 0 (GET); bei POST ist das undefined.
+	const post = { ...webhook({}, { a: AID, e: 'gewonnen', t: TOKEN }), method: undefined };
+	const jsCode = h.mitEinstellungen(h.node(wf, 'Einstellungen').parameters.jsCode, h.EINSTELLUNGEN);
+	const $ = (n) => (n === 'Ergebnis-Link' ? { isExecuted: true, first: () => undefined, all: () => [] } : { isExecuted: false, first: () => { throw new Error('nicht ausgeführt'); } });
+	const fn = new Function('$input', '$', '$execution', 'require', `return (async () => {\n${jsCode}\n})();`);
+	const [o] = (await fn({ first: () => ({ json: post }), all: () => [{ json: post }] }, $, { id: '1' }, require)).map((i) => i.json);
+	assert.equal(o.weg, 'ergebnis');
+	assert.equal(o.anfrage.methode, 'POST');
+	assert.equal(o.anfrage.gueltig, true);
+	assert.equal(o.anfrage.hash, HASH);
+	assert.doesNotMatch(jsCode, /\$\('Ergebnis-Link'\)\.first\(\)/);
 });
 test('Angebot für Ergebnis lesen: filtert nach Kunde und Angebot, Platzhalter bei ungültiger Anfrage', () => {
 	const c = h.node(wf, 'Angebot für Ergebnis lesen').parameters.filters.conditions;

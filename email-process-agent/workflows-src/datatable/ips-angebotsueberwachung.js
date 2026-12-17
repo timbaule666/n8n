@@ -147,7 +147,7 @@ if (lief('Bei Fehler')) {
 	return [{ json: { weg: 'fehler', cfg, jetzt, fehler: ipsAlarm.fehlerLesen($('Bei Fehler').first().json) } }];
 }
 if (lief('Ergebnis-Link')) {
-	return [{ json: { weg: 'ergebnis', cfg, jetzt, anfrage: ipsErgebnis.anfrageLesen(require('crypto'), $('Ergebnis-Link').first().json) } }];
+	return [{ json: { weg: 'ergebnis', cfg, jetzt, anfrage: ipsErgebnis.anfrageLesen(require('crypto'), ($input.first() || {}).json) } }];
 }
 if (lief('Wochenbericht')) {
 	return E.wochenbericht === false ? [] : [{ json: { weg: 'bericht', cfg, jetzt } }];
