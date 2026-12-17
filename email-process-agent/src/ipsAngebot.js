@@ -396,7 +396,7 @@ function wochenbericht({ zeilen, jetzt, zone, kunde_name }) {
 			...(fazit ? [{ type: 'TextBlock', text: fazit, wrap: true, spacing: 'Medium', weight: zahlen.nach_nachfassen ? 'bolder' : 'default' }] : []),
 		],
 	};
-	return { zahlen, karte };
+	return { zahlen, karte, zeitraum: { von, bis } };
 }
 
 module.exports = { BUNDESLAENDER, zahlLesen, betragLesen, gueltigBis, details, tageFuer, inWerktagen, freieTage, istWerktag, faelligWerktage, vorAblaufWerktage, faellig, frist, nochGueltig, gueltigSatz, kartenZeilen, euro, wochenbericht };

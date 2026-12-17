@@ -67,7 +67,7 @@ function pruefeWorkflow(json, alleNamen) {
 
 // Härtung (M6)
 // Öffentliche Seiten, jeweils mit geheimem Schlüssel in der Adresse (nur Hash gespeichert).
-const WEBHOOK_ERLAUBT = new Set(['EPA-07 Freigabe-Endpunkt', 'EPA-12 Übersicht-Seite', 'EPA-14 Betrieb-Dashboard', 'EPA-15 Kalender-Endpunkt', 'EPA-16 Erledigt-Endpunkt']);
+const WEBHOOK_ERLAUBT = new Set(['IPS Angebotsüberwachung', 'EPA-07 Freigabe-Endpunkt', 'EPA-12 Übersicht-Seite', 'EPA-14 Betrieb-Dashboard', 'EPA-15 Kalender-Endpunkt', 'EPA-16 Erledigt-Endpunkt']);
 const SECRET_MUSTER = [
 	[/sk-(proj-)?[A-Za-z0-9_-]{20,}/, 'OpenAI-Schlüssel'],
 	[/eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}\./, 'JWT/Access-Token'],

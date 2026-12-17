@@ -353,7 +353,8 @@ test('Meldung bauen: Angebotswert und Gültigkeit unter den Empfängern', async 
 });
 test('Meldung bauen: ohne Betrag/Gültigkeit → Karte wie bisher', async () => {
 	const [o] = await h.code(wf, 'Meldung bauen', [{}], { Einstellungen: h.einst('2026-12-17T09:00:00.000Z'), 'Angebot lesen': h.zeile() });
-	assert.equal(JSON.parse(o.payload.attachments[0].content).body.length, 4);
+	// 4 Zeilen wie bisher, dazu Überschrift und Knöpfe Gewonnen/Verloren
+	assert.equal(JSON.parse(o.payload.attachments[0].content).body.length, 6);
 });
 test('Fortschreiben: großes Angebot, zweite Runde → kürzere Frist', async () => {
 	const werte = { ...h.EINSTELLUNGEN, anzahl: 2, grosse_angebote: { ab_betrag: 5000, tage: 1 } };

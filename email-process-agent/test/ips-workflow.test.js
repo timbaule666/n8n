@@ -12,15 +12,15 @@ const typ = (t) => wf.nodes.filter((n) => n.type === `n8n-nodes-base.${t}`);
 const http = typ('httpRequest');
 const tabellen = typ('dataTable');
 const codes = typ('code');
-const ausloeser = ['Neue Mail in Gesendete Elemente', 'Stündlich', 'Bei Einzelaufruf', 'Bei Fehler', 'Wochenbericht'];
+const ausloeser = ['Neue Mail in Gesendete Elemente', 'Stündlich', 'Bei Einzelaufruf', 'Bei Fehler', 'Wochenbericht', 'Ergebnis-Link'];
 
 // ================================================================ Teil 1: Aufbau
 test('Aufbau: Name mit IPS-Präfix', () => {
 	assert.equal(wf.name, 'IPS Angebotsüberwachung');
 });
 
-test('Aufbau: 50 Nodes, alle Namen eindeutig', () => {
-	assert.equal(wf.nodes.length, 50);
+test('Aufbau: 59 Nodes, alle Namen eindeutig', () => {
+	assert.equal(wf.nodes.length, 59);
 	assert.equal(new Set(wf.nodes.map((n) => n.name)).size, wf.nodes.length);
 });
 
@@ -37,6 +37,14 @@ test('Aufbau: genau fünf Auslöser der richtigen Art', () => {
 		['Stündlich', 'n8n-nodes-base.scheduleTrigger'],
 		['Wochenbericht', 'n8n-nodes-base.scheduleTrigger'],
 	]);
+});
+
+test('Aufbau: Ergebnis-Link ist der einzige Webhook (GET/POST, Antwort über eigenen Node)', () => {
+	const w = wf.nodes.filter((n) => n.type === 'n8n-nodes-base.webhook');
+	assert.deepEqual(w.map((n) => n.name), ['Ergebnis-Link']);
+	assert.deepEqual(w[0].parameters.httpMethod, ['GET', 'POST']);
+	assert.equal(w[0].parameters.responseMode, 'responseNode');
+	assert.equal(w[0].parameters.path, 'ips-ergebnis-kunde');
 });
 
 test('Aufbau: Outlook-Auslöser beobachtet nur "Gesendete Elemente", jede Minute', () => {
@@ -63,9 +71,9 @@ test('Aufbau: "Einzeln bearbeiten" ruft denselben Workflow je Eintrag auf und wa
 
 test('Aufbau: Weiche "Was ist zu tun?" mit Ausgängen in fester Reihenfolge', () => {
 	const r = h.node(wf, 'Was ist zu tun?').parameters.rules.values.map((v) => v.outputKey);
-	assert.deepEqual(r, ['einzeln', 'zeitplan', 'erfassen', 'nachfassen', 'fehler', 'bericht']);
+	assert.deepEqual(r, ['einzeln', 'zeitplan', 'erfassen', 'nachfassen', 'fehler', 'bericht', 'ergebnis']);
 	const c = wf.connections['Was ist zu tun?'].main.map((x) => x.map((y) => y.node));
-	assert.deepEqual(c, [['Einzeln bearbeiten'], ['Fällige Angebote lesen', 'Alte Einträge löschen', 'Postfach prüfen'], ['Gesendete Mail laden'], ['Angebot lesen'], ['Fehlermeldung bauen'], ['Alle Angebote lesen']]);
+	assert.deepEqual(c, [['Einzeln bearbeiten'], ['Fällige Angebote lesen', 'Alte Einträge löschen', 'Postfach prüfen'], ['Gesendete Mail laden'], ['Angebot lesen'], ['Fehlermeldung bauen'], ['Alle Angebote lesen'], ['Angebot für Ergebnis lesen']]);
 });
 
 test('Aufbau: Weiche "Antwort gekommen?" → speichern / nachfassen / unzustellbar', () => {
@@ -160,7 +168,8 @@ for (const n of tabellen.filter((x) => ['get', 'deleteRows'].includes(x.paramete
 	});
 }
 
-for (const n of tabellen.filter((x) => x.parameters.operation === 'update')) {
+// Ausnahme: Ergebnis (gewonnen/verloren) und Link-Hashes dürfen auch abgeschlossene Angebote ändern (je Kunde und Zeile).
+for (const n of tabellen.filter((x) => x.parameters.operation === 'update' && !['Ergebnis speichern', 'Ergebnis-Links speichern'].includes(x.name))) {
 	test(`Tabelle: "${n.name}" ändert nur die eine Zeile und nur solange sie offen ist`, () => {
 		const c = n.parameters.filters.conditions.map((x) => [x.keyName, x.condition, x.keyValue]);
 		assert.deepEqual(c, [['id', 'eq', "={{ $('Angebot lesen').first().json.id }}"], ['status', 'eq', 'offen']]);
@@ -802,4 +811,19 @@ test('Kategorie: Frist verschoben (selbst nachgefasst) → Kategorie bleibt unve
 
 test('Kategorie: unzustellbar → Kategorie bleibt unverändert', async () => {
 	assert.deepEqual(await h.code(wf, 'Kategorie bestimmen', [{}], katDaten({ 'Angebot abschließen': {}, 'Angebot lesen': h.zeile(), Entscheiden: { weg: 'unzustellbar', kategorie: null } })), []);
+});
+
+for (const [name, id] of [['Ergebnis speichern', "={{ $('Angebot für Ergebnis lesen').first().json.id }}"], ['Ergebnis-Links speichern', '={{ $json.id }}']]) {
+	test(`Tabelle: "${name}" ändert nur die eine Zeile des eigenen Kunden`, () => {
+		const n = h.node(wf, name);
+		const c = n.parameters.filters.conditions.map((x) => [x.keyName, x.condition, x.keyValue]);
+		assert.deepEqual(c, [['id', 'eq', id], ['kunde_id', 'eq', "={{ $('Einstellungen').first().json.cfg.kunde_id }}"]]);
+		assert.equal(n.parameters.matchType, 'allConditions');
+	});
+}
+test('Tabelle: "Ergebnis-Links speichern" schreibt nur die Spalte ergebnis_hashes', () => {
+	assert.deepEqual(Object.keys(h.node(wf, 'Ergebnis-Links speichern').parameters.columns.value), ['ergebnis_hashes']);
+});
+test('Sicherheit: erfolgreiche Ausführungen werden nicht gespeichert (Klartext-Links)', () => {
+	assert.equal(wf.settings.saveDataSuccessExecution, 'none');
 });

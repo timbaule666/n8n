@@ -71,8 +71,8 @@ async function code(wf, name, input, daten = {}, jsCode, speicher = {}) {
 	const n = node(wf, name);
 	const items = (Array.isArray(input) ? input : [input]).filter((x) => x !== undefined).map((json) => ({ json }));
 	const $input = { first: () => items[0] || { json: {} }, all: () => items };
-	const fn = new Function('$input', '$', '$workflow', 'DateTime', 'require', '$getWorkflowStaticData', `return (async () => {\n${jsCode || n.parameters.jsCode}\n})();`);
-	const out = await fn($input, nodeRef(daten), { id: 'test-workflow' }, DateTime, require, () => speicher);
+	const fn = new Function('$input', '$', '$workflow', 'DateTime', 'require', '$getWorkflowStaticData', '$execution', `return (async () => {\n${jsCode || n.parameters.jsCode}\n})();`);
+	const out = await fn($input, nodeRef(daten), { id: 'test-workflow' }, DateTime, require, () => speicher, { id: '1', resumeUrl: 'https://test.app.n8n.cloud/webhook-waiting/1' });
 	return out.map((i) => i.json);
 }
 

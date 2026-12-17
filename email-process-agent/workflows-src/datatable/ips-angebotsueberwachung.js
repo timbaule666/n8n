@@ -1,7 +1,7 @@
 'use strict';
 // IPS Angebotsüberwachung: eigenständiger Einzel-Workflow (ohne Sub-Workflows des Agenten), je Kunde eine Kopie.
 // Gleiche Logik wie EPA-17/EPA-18/SW Angebot nachfassen (src/angebote.js), dazu Outlook-Kategorie und Teams-Meldung.
-const { Workflow, bedingung, bedingungen } = require('../../tools/lib/n8n');
+const { Workflow, bedingung, bedingungen, uuid } = require('../../tools/lib/n8n');
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const S = "$('Einstellungen').first().json.cfg";
@@ -10,6 +10,18 @@ const TABELLE = 'ips_angebote';
 const BUNDESLAENDER = ['BW', 'BY', 'BE', 'BB', 'HB', 'HH', 'HE', 'MV', 'NI', 'NW', 'RP', 'SL', 'SN', 'ST', 'SH', 'TH'];
 // Eigene Mail-Eigenschaft für die Nachfass-Entwürfe: nach dem Senden nicht erneut als Angebot zählen.
 const PROP_IPS = 'String {00020329-0000-0000-C000-000000000046} Name IPS-Angebot-ID';
+const SEITE_HEADER = {
+	entries: [
+		{ name: 'Content-Type', value: 'text/html; charset=utf-8' },
+		{ name: 'Cache-Control', value: 'no-store' },
+		{ name: 'Referrer-Policy', value: 'no-referrer' },
+		{ name: 'X-Robots-Tag', value: 'noindex' },
+		{ name: 'X-Frame-Options', value: 'DENY' },
+		{ name: 'X-Content-Type-Options', value: 'nosniff' },
+	],
+};
+// Webhook-Pfad der Ergebnis-Knöpfe: je Kopie ips-ergebnis-<kunde_id> (beim Einrichten im Node "Ergebnis-Link" setzen).
+const ERGEBNIS_PFAD_VORLAGE = 'ips-ergebnis-kunde';
 const VOLL = { response: { response: { fullResponse: true, neverError: true, responseFormat: 'json' } } };
 
 const EINSTELLUNGEN = `// ===== Kunden-Einstellungen: nur diesen Block je Kunde ändern =====
@@ -59,17 +71,20 @@ function graph(wf, name, pos, methode, url, extra = {}, optionen = {}) {
 module.exports = function () {
 	const wf = new Workflow('IPS Angebotsüberwachung');
 	wf.settings.timezone = 'Europe/Berlin';
+	// Erfolgreiche Ausführungen enthalten Klartext-Links der Gewonnen/Verloren-Knöpfe und werden nicht gespeichert (wie EPA-07).
+	wf.settings.saveDataSuccessExecution = 'none';
 
 	wf.notiz('Notiz Zweck', [-140, -760], [
 		'## IPS Angebotsüberwachung (je Kunde eine Kopie)',
 		'**Zweck:** Merkt sich jedes Angebot, das aus dem Postfach an jemanden außerhalb der Firma geht (nur das erste je Mailverlauf), markiert es in Outlook mit „Angebot offen“ und legt spätestens nach X Tagen ohne Antwort einen Nachfass-Entwurf als Antwort an die Empfänger an. Dazu eine Teams-Meldung mit Link zum Entwurf. Es wird nie automatisch gesendet.',
-		'**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. „IPS Angebotsüberwachung mueller-logistik“). 2) Im Node „Einstellungen“ nur den markierten Block ausfüllen (kunde_name steht ganz oben in jeder Telegram-Meldung). 3) Outlook-Credential im Trigger und in allen Graph-Nodes, Teams-Credential in den Teams-Nodes, Telegram-Credential in „Telegram senden“ wählen. 4) Veröffentlichen. Die Tabelle ips_angebote teilen sich alle Kunden (Spalte kunde_id).',
+		'**Einrichten:** 1) Workflow duplizieren und umbenennen (z. B. „IPS Angebotsüberwachung mueller-logistik“). 2) Im Node „Einstellungen“ nur den markierten Block ausfüllen (kunde_name steht ganz oben in jeder Telegram-Meldung). 3) Outlook-Credential im Trigger und in allen Graph-Nodes, Teams-Credential in den Teams-Nodes, Telegram-Credential in „Telegram senden“ wählen. 4) Im Node „Ergebnis-Link“ den Pfad auf ips-ergebnis-<kunde_id> setzen (z. B. ips-ergebnis-mueller-logistik). 5) Veröffentlichen. Die Tabelle ips_angebote teilen sich alle Kunden (Spalte kunde_id).',
 		'**Ablauf:** Neue Mail in „Gesendete Elemente“ → je Mail ein Einzelaufruf (erfassen): Angebot? → merken + Kategorie „Angebot offen“. Stündlich → fällige Angebote → je Angebot ein Einzelaufruf (nachfassen): Antwort von außerhalb der Firma seit dem Angebot (keine Abwesenheitsnotiz)? → „Angebot beantwortet“; Unzustellbar-Meldung → Teams-Hinweis, kein Nachfassen; schon selbst nachgefasst → Frist ab dieser Mail; sonst Entwurf + Teams + „Angebot nachgefasst“.',
 		'**Meldung an den Betreiber (Telegram):** Fehler im Ablauf (Error Trigger „Bei Fehler“ im selben Workflow), jede Stunde Prüfung, ob Postfach und Teams-Kanal erreichbar sind (Zugang abgelaufen?). Nur technische Fehler, keine Meldungen zu Angeboten. Gleiche Meldungen werden entprellt.',
 		'**Angebot verstehen:** Betrag und „gültig bis“ werden aus dem Angebot gelesen (feste Regeln). Läuft die Gültigkeit vor der normalen Frist ab, wird vor_ablauf_tage Tage vorher nachgefasst; der Entwurf nennt die Gültigkeit, die Teams-Karte Wert und Gültigkeit. Große Angebote (grosse_angebote) früher nachfassen. **Wochenbericht:** jeden Montag 8 Uhr in Teams (Vorwoche: verschickt, beantwortet, davon nach dem Nachfassen, offen, Angebotswerte).',
 		'**Antwort erkennen:** Mailverlauf, Mails der Empfänger, Antworten per In-Reply-To-Kopfzeile (auch bei geändertem Betreff oder neuem Verlauf) und Betreff-Suche (Angebotsnummer bzw. Kern-Betreff ohne AW/RE/WG; nur von Empfängern oder aus deren Firmen-Domain). **Fristen:** frist_art „werktage“ zählt ohne Wochenende, gesetzliche Feiertage (bundesweit, mit bundesland regional) und freie_tage.',
-		'**Logik:** src/angebote.js (Erkennung, Nachfass-Text, Teams-Text), src/ipsAngebot.js (Betrag, Gültigkeit, Werktage), src/ipsVerlauf.js (Thread/Betreff), src/fristen.js (Feiertage). Mails aus der eigenen Firma, Abwesenheitsnotizen und Unzustellbar-Meldungen zählen nie als Antwort.',
-	].join('\n'), { breite: 980, hoehe: 520 });
+		'**Gewonnen/Verloren:** Knöpfe in der Nachfass-Karte und im Wochenbericht (Liste „Ergebnis noch offen“). Der Link öffnet eine Bestätigungsseite (Webhook ips-ergebnis-<kunde_id>), erst der Klick dort speichert. Gespeichert wird nur der Hash des Links. Offene Angebote werden danach nicht mehr nachgefasst. Der Wochenbericht zeigt Gewonnen, Verloren und die Abschlussquote.',
+		'**Logik:** src/angebote.js (Erkennung, Nachfass-Text, Teams-Text), src/ipsAngebot.js (Betrag, Gültigkeit, Werktage), src/ipsVerlauf.js (Thread/Betreff), src/fristen.js (Feiertage), src/ipsErgebnis.js (Gewonnen/Verloren). Mails aus der eigenen Firma, Abwesenheitsnotizen und Unzustellbar-Meldungen zählen nie als Antwort.',
+	].join('\n'), { breite: 980, hoehe: 600 });
 
 	// ---------------------------------------------------------------- Auslöser und Einstellungen
 	const gesendet = wf.node('Neue Mail in Gesendete Elemente', 'n8n-nodes-base.microsoftOutlookTrigger', [0, -300], {
@@ -94,7 +109,14 @@ module.exports = function () {
 	const wochen = wf.node('Wochenbericht', 'n8n-nodes-base.scheduleTrigger', [0, 500], {
 		rule: { interval: [{ field: 'cronExpression', expression: '0 8 * * 1' }] },
 	});
-	const einstellungen = wf.code('Einstellungen', [240, -100], ['ipsAlarm'], `
+	const ergebnisLink = wf.node('Ergebnis-Link', 'n8n-nodes-base.webhook', [0, 700], {
+		multipleMethods: true,
+		httpMethod: ['GET', 'POST'],
+		path: ERGEBNIS_PFAD_VORLAGE,
+		responseMode: 'responseNode',
+		options: {},
+	}, { webhookId: uuid('IPS', 'ips-ergebnis') });
+	const einstellungen = wf.code('Einstellungen', [240, -100], ['ipsAlarm', 'ipsErgebnis'], `
 ${EINSTELLUNGEN}
 
 const E = EINSTELLUNGEN;
@@ -124,6 +146,9 @@ const lief = (n) => { try { return $(n).isExecuted; } catch (x) { return false; 
 if (lief('Bei Fehler')) {
 	return [{ json: { weg: 'fehler', cfg, jetzt, fehler: ipsAlarm.fehlerLesen($('Bei Fehler').first().json) } }];
 }
+if (lief('Ergebnis-Link')) {
+	return [{ json: { weg: 'ergebnis', cfg, jetzt, anfrage: ipsErgebnis.anfrageLesen(require('crypto'), $('Ergebnis-Link').first().json) } }];
+}
 if (lief('Wochenbericht')) {
 	return E.wochenbericht === false ? [] : [{ json: { weg: 'bericht', cfg, jetzt } }];
 }
@@ -140,7 +165,7 @@ return [{ json: { weg: 'zeitplan', cfg, jetzt } }];
 	const weiche = wf.node('Was ist zu tun?', 'n8n-nodes-base.switch', [460, -100], {
 		mode: 'rules',
 		rules: {
-			values: ['einzeln', 'zeitplan', 'erfassen', 'nachfassen', 'fehler', 'bericht'].map((w) => ({
+			values: ['einzeln', 'zeitplan', 'erfassen', 'nachfassen', 'fehler', 'bericht', 'ergebnis'].map((w) => ({
 				conditions: bedingungen([bedingung('={{ $json.weg }}', { type: 'string', operation: 'equals' }, w)]),
 				renameOutput: true,
 				outputKey: w,
@@ -355,7 +380,7 @@ return [{ json: { html: t.html, an: an.length ? an : cc, cc: an.length ? cc : []
 	const befuellen = graph(wf, 'Nachfass-Entwurf befüllen', [2660, 520], 'PATCH', `=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.id) }}`, {
 		body: `={{ JSON.stringify({ toRecipients: $('Nachfass-Text bauen').first().json.an, ccRecipients: $('Nachfass-Text bauen').first().json.cc, body: { contentType: 'HTML', content: $('Nachfass-Text bauen').first().json.html }, singleValueExtendedProperties: [{ id: ${JSON.stringify(PROP_IPS)}, value: $('Angebot lesen').first().json.angebot_id }], ...(String(($('Angebot-Mail suchen').first().json.value || [{}])[0].subject || '').trim() ? {} : { subject: 'RE: Unser Angebot' }) }) }}`,
 	});
-	const meldung = wf.code('Meldung bauen', [2880, 520], ['angebote', 'ipsAngebot'], `
+	const meldung = wf.code('Meldung bauen', [2880, 520], ['angebote', 'ipsAngebot', 'ipsErgebnis'], `
 const c = ${S};
 const z = $('Angebot lesen').first().json;
 const d = $input.first().json || {};
@@ -363,8 +388,11 @@ const k = angebote.followUpKarte({ zeile: z, zone: c.zeitzone, jetzt: $('Einstel
 // Angebotswert und Gültigkeit unter die Empfänger-Zeile.
 const extra = ipsAngebot.kartenZeilen({ betrag: z.betrag, gueltig_bis: z.gueltig_bis, jetzt: $('Einstellungen').first().json.jetzt, zone: c.zeitzone });
 k.karte.body.splice(3, 0, ...extra.map((t) => ({ type: 'TextBlock', text: t, wrap: true, spacing: 'Small' })));
+// Knöpfe Gewonnen/Verloren (Link mit neuem Token; gespeichert wird nur der Hash, s. Fortschreiben).
+const l = ipsErgebnis.links({ c: require('crypto'), basis: ipsErgebnis.basisUrl($execution.resumeUrl), kunde_id: c.kunde_id, angebot_id: z.angebot_id });
+k.karte.body.push(...ipsErgebnis.kartenKnoepfe(l));
 const payload = { body: { contentType: 'html', content: '<attachment id="karte1"></attachment>' }, attachments: [{ id: 'karte1', contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: JSON.stringify(k.karte) }] };
-return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payload, entwurf_id: d.id || '' } }];
+return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payload, entwurf_id: d.id || '', ergebnis_hash: l.hash } }];
 `);
 	const teams = wf.node('Teams-Meldung senden', 'n8n-nodes-base.httpRequest', [3100, 520], {
 		method: 'POST',
@@ -395,7 +423,7 @@ return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payl
 		options: { ...VOLL, timeout: 20000 },
 	}, { onError: 'continueRegularOutput', alwaysOutputData: true });
 
-	const fortDaten = wf.code('Fortschreiben (Daten)', [3320, 520], ['angebote', 'fristen', 'ipsAngebot'], `
+	const fortDaten = wf.code('Fortschreiben (Daten)', [3320, 520], ['angebote', 'fristen', 'ipsAngebot', 'ipsErgebnis'], `
 const c = ${S};
 const z = $('Angebot lesen').first().json;
 const t = $input.first().json || {};
@@ -406,7 +434,8 @@ const tage = ipsAngebot.tageFuer(c, z.betrag, c.angebote.tage);
 const n = angebote.nachNachfassen({ zeile: z, angebote: { ...c.angebote, tage }, cfg: c, jetzt, entwurf_id: $('Meldung bauen').first().json.entwurf_id, aufbewahrung_tage: c.aufbewahrung_tage });
 // Nächste Runde in Werktagen (frist_art), sonst wie bisher.
 if (n.faellig_am) n.faellig_am = ipsAngebot.faellig(jetzt, tage, c, { faelligAm: angebote.faelligAm, feiertage: fristen.feiertage });
-return [{ json: { ...n, grund: teamsOk ? '' : 'teams_fehlgeschlagen' } }];
+const h = $('Meldung bauen').first().json.ergebnis_hash;
+return [{ json: { ...n, grund: teamsOk ? '' : 'teams_fehlgeschlagen', ...(teamsOk && h ? { ergebnis_hashes: ipsErgebnis.hashHinzu(z.ergebnis_hashes, h) } : {}) } }];
 `);
 	const fort = wf.tabelle('Angebot fortschreiben', [3540, 520], 'update', TABELLE, {
 		bedingungen: [['id', 'eq', "={{ $('Angebot lesen').first().json.id }}"], ['status', 'eq', 'offen']],
@@ -447,12 +476,17 @@ return mails.map((m) => ({ json: { graph_id: m.id, categories: [...(m.categories
 		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`]],
 		alle: true,
 	}, { alwaysOutputData: true, executeOnce: true });
-	const berichtBauen = wf.code('Wochenbericht bauen', [900, 1000], ['ipsAngebot'], `
+	const berichtBauen = wf.code('Wochenbericht bauen', [900, 1000], ['ipsAngebot', 'ipsErgebnis'], `
 const c = ${S};
 const zeilen = $input.all().map((i) => i.json).filter((z) => z && z.id !== undefined);
-const b = ipsAngebot.wochenbericht({ zeilen, jetzt: $('Einstellungen').first().json.jetzt, zone: c.zeitzone, kunde_name: c.kunde_name });
+const jetzt = $('Einstellungen').first().json.jetzt;
+const w = ipsAngebot.wochenbericht({ zeilen, jetzt, zone: c.zeitzone, kunde_name: c.kunde_name });
+// Gewonnen/Verloren ergänzen und Angebote ohne Ergebnis mit Knöpfen auflisten (neue Links, gespeichert wird nur der Hash).
+const crypto = require('crypto');
+const basis = ipsErgebnis.basisUrl($execution.resumeUrl);
+const b = ipsErgebnis.berichtErgaenzen({ bericht: w, zeilen, jetzt, von: w.zeitraum.von, bis: w.zeitraum.bis, zone: c.zeitzone, linksFuer: (z) => ipsErgebnis.links({ c: crypto, basis, kunde_id: c.kunde_id, angebot_id: z.angebot_id }) });
 const payload = { body: { contentType: 'html', content: '<attachment id="karte1"></attachment>' }, attachments: [{ id: 'karte1', contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: JSON.stringify(b.karte) }] };
-return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payload, zahlen: b.zahlen } }];
+return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payload, zahlen: b.zahlen, speichern: b.speichern } }];
 `);
 	const berichtTeams = wf.node('Teams Wochenbericht senden', 'n8n-nodes-base.httpRequest', [1120, 1000], {
 		method: 'POST',
@@ -465,12 +499,60 @@ return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payl
 		options: { ...VOLL, timeout: 20000 },
 	}, { onError: 'continueRegularOutput', alwaysOutputData: true });
 
+	const linksDaten = wf.code('Ergebnis-Links (Daten)', [1340, 1000], [], `
+// Nur wenn die Karte in Teams angekommen ist: Hashes der neuen Links speichern.
+if (Number($input.first().json.statusCode) !== 201) return [];
+return ($('Wochenbericht bauen').first().json.speichern || []).map((s) => ({ json: s }));
+`);
+	const linksSpeichern = wf.node('Ergebnis-Links speichern', 'n8n-nodes-base.dataTable', [1560, 1000], {
+		resource: 'row',
+		operation: 'update',
+		dataTableId: { __rl: true, mode: 'name', value: TABELLE },
+		matchType: 'allConditions',
+		filters: { conditions: [{ keyName: 'id', condition: 'eq', keyValue: '={{ $json.id }}' }, { keyName: 'kunde_id', condition: 'eq', keyValue: `={{ ${S}.kunde_id }}` }] },
+		columns: {
+			mappingMode: 'defineBelow',
+			value: { ergebnis_hashes: '={{ $json.ergebnis_hashes }}' },
+			matchingColumns: [],
+			schema: [{ id: 'ergebnis_hashes', displayName: 'ergebnis_hashes', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: true }],
+		},
+		options: {},
+	});
+
+	// ---------------------------------------------------------------- Gewonnen/Verloren (Webhook ips-ergebnis-<kunde_id>)
+	const ergLesen = wf.tabelle('Angebot für Ergebnis lesen', [680, 1240], 'get', TABELLE, {
+		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['angebot_id', 'eq', "={{ $json.anfrage.gueltig ? $json.anfrage.angebot_id : '__kein_angebot__' }}"]],
+	}, { alwaysOutputData: true });
+	const ergPruefen = wf.code('Ergebnis prüfen', [900, 1240], ['ipsErgebnis'], `
+const e = $('Einstellungen').first().json;
+const z = $input.first().json || {};
+const r = ipsErgebnis.antwort({ anfrage: e.anfrage, zeile: z.id === undefined ? null : z, kunde_id: e.cfg.kunde_id, jetzt: e.jetzt, zone: e.cfg.zeitzone, aufbewahrung_tage: e.cfg.aufbewahrung_tage });
+return [{ json: { status: r.status, html: r.html, speichern: !!r.aenderung, aenderung: r.aenderung } }];
+`);
+	const ergFrage = wf.node('Ergebnis speichern?', 'n8n-nodes-base.if', [1120, 1240], {
+		conditions: bedingungen([bedingung('={{ $json.speichern }}', { type: 'boolean', operation: 'true', singleValue: true })]),
+		options: { looseTypeValidation: true },
+	});
+	const ergDaten = wf.code('Ergebnis (Daten)', [1340, 1160], [], `
+return [{ json: $('Ergebnis prüfen').first().json.aenderung }];
+`);
+	const ergSpeichern = wf.tabelle('Ergebnis speichern', [1560, 1160], 'update', TABELLE, {
+		bedingungen: [['id', 'eq', "={{ $('Angebot für Ergebnis lesen').first().json.id }}"], ['kunde_id', 'eq', `={{ ${S}.kunde_id }}`]],
+	});
+	const ergSeite = wf.node('Ergebnis-Seite ausliefern', 'n8n-nodes-base.respondToWebhook', [1780, 1240], {
+		respondWith: 'text',
+		responseBody: "={{ $('Ergebnis prüfen').first().json.html }}",
+		options: { responseCode: "={{ $('Ergebnis prüfen').first().json.status }}", responseHeaders: SEITE_HEADER },
+	});
+
 	// ---------------------------------------------------------------- Verbindungen
 	wf.kette(gesendet, einstellungen);
 	wf.kette(stuendlich, einstellungen);
 	wf.kette(einzel, einstellungen);
 	wf.kette(beiFehler, einstellungen);
 	wf.kette(wochen, einstellungen);
+	wf.verbinde(ergebnisLink, einstellungen, 0);
+	wf.verbinde(ergebnisLink, einstellungen, 1);
 	wf.kette(einstellungen, weiche);
 	wf.verbinde(weiche, einzeln, 0);
 	wf.verbinde(weiche, faellig, 1);
@@ -480,7 +562,12 @@ return [{ json: { team_id: c.teams.team_id, channel_id: c.teams.channel_id, payl
 	wf.verbinde(weiche, postfachPruefen, 1);
 	wf.verbinde(weiche, fehlerMeldung, 4);
 	wf.verbinde(weiche, alleLesen, 5);
-	wf.kette(alleLesen, berichtBauen, berichtTeams);
+	wf.kette(alleLesen, berichtBauen, berichtTeams, linksDaten, linksSpeichern);
+	wf.verbinde(weiche, ergLesen, 6);
+	wf.kette(ergLesen, ergPruefen, ergFrage);
+	wf.verbinde(ergFrage, ergDaten, 0);
+	wf.verbinde(ergFrage, ergSeite, 1);
+	wf.kette(ergDaten, ergSpeichern, ergSeite);
 	wf.kette(postfachPruefen, teamsPruefen, zustand, telegram);
 	wf.kette(fehlerMeldung, telegram);
 	wf.kette(faellig, aufteilen, einzeln);
