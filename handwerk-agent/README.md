@@ -7,6 +7,7 @@ Config-driven, je Kunde eine eigene n8n-Kopie. Aufbau: siehe [ARCHITEKTUR.md](AR
 
 - **Anfragen:** Posteingang alle 10 Minuten → KI (OpenAI, ohne Tools) liest die Angaben aus →
   Rückfrage-Entwurf (Pflichtangabe fehlt, höchstens 3 Fragen aus dem Sheet) oder Antwort-Entwurf in Outlook.
+  Gehört die Arbeit eindeutig zu einem anderen Gewerk: freundlicher Absage-Entwurf mit Empfehlung (Ausnahmen als „Hinweis“ ins Sheet).
   Antwortet der Kunde auf die Rückfrage, wird neu ausgewertet.
 - **Angebote:** Gesendete Elemente → Angebot erkannt (Wörter aus „Angebot erkennen“) → gemerkt mit Frist
   (Werktage inkl. Feiertage/Bundesland oder Kalendertage, früher bei „gültig bis“).
@@ -31,7 +32,7 @@ Config-driven, je Kunde eine eigene n8n-Kopie. Aufbau: siehe [ARCHITEKTUR.md](AR
 
 ```
 npm install
-npm run check   # bauen + prüfen + Tests (10.034 Unit Tests)
+npm run check   # bauen + prüfen + Tests (10.038 Unit Tests)
 ```
 
 Die gebauten Workflows enthalten nur Platzhalter (`<kunde-id>`, `<sheet-id>`, `<chat-id>`) und keine Zugänge;

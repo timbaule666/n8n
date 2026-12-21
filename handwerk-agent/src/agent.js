@@ -9,7 +9,7 @@
 
 const TAG_MS = 86400000;
 const TYP = Object.freeze({ ANFRAGE: 'anfrage', ANGEBOT: 'angebot' });
-const ANFRAGE_STATUS = Object.freeze({ RUECKFRAGE: 'rueckfrage', ANTWORT: 'antwort' });
+const ANFRAGE_STATUS = Object.freeze({ RUECKFRAGE: 'rueckfrage', ANTWORT: 'antwort', FREMD: 'fremdes_gewerk' });
 // Eigene Mail-Eigenschaft an den Entwürfen: gesendete Entwürfe nie als Angebot oder Anfrage zählen.
 const PROP_HB = 'String {00020329-0000-0000-C000-000000000046} Name HB-Vorgang-ID';
 const MAX_FRAGEN = 3;
@@ -252,7 +252,7 @@ function angebotZeile({ mail, empfaenger, cfg, jetzt, vorgang_id, wort }) {
 const SCHEMA = {
 	type: 'object',
 	additionalProperties: false,
-	required: ['ist_anfrage', 'grund', 'zusammenfassung', 'dringend', 'name', 'angaben', 'einleitung'],
+	required: ['ist_anfrage', 'grund', 'zusammenfassung', 'dringend', 'name', 'angaben', 'einleitung', 'fremdes_gewerk', 'passendes_gewerk'],
 	properties: {
 		ist_anfrage: { type: 'boolean' },
 		grund: { type: 'string' },
@@ -264,6 +264,8 @@ const SCHEMA = {
 			items: { type: 'object', additionalProperties: false, required: ['name', 'wert'], properties: { name: { type: 'string' }, wert: { type: 'string' } } },
 		},
 		einleitung: { type: 'string' },
+		fremdes_gewerk: { type: 'boolean' },
+		passendes_gewerk: { type: 'string' },
 	},
 };
 
@@ -286,6 +288,8 @@ function kiAuftrag({ cfg, mail, vorher, modell }) {
 		'4. dringend: true bei Notfall (Wasserschaden, Heizungsausfall im Winter, Sturmschaden, eindringendes Wasser, Stromausfall, Brandgeruch) oder ausdrücklicher Eile.',
 		'5. name: Name des Absenders, wie er in der Mail unterschreibt (sonst ""), ohne Anrede.',
 		`6. einleitung: 1-3 Sätze auf ${sprache} in der Anrede "${c.anrede_stil}" für den Antwort-Entwurf: Dank für die Anfrage und kurzer Bezug auf das Anliegen. KEINE Begrüßungszeile, KEINE Grußformel, KEINE Fragen, KEINE Preise, KEINE Termine oder Zusagen.`,
+		`7. fremdes_gewerk: true NUR, wenn die angefragten Arbeiten eindeutig und vollständig zu einem anderen Gewerk gehören und nicht zu "${text(c.gewerk_name || c.gewerk)}" (z. B. Heizung oder Wärmepumpe bei einem Trockenbauer). Gehört auch nur ein Teil zum eigenen Gewerk, oder ist es unklar: false. Die Hinweise des Betriebs gehen vor (dort genannte Leistungen gehören zum Betrieb).`,
+		'8. passendes_gewerk: bei fremdes_gewerk das passende Gewerk in 1-3 Wörtern (z. B. "Heizung und Sanitär", "Elektro"), sonst "".',
 		'grund: ein kurzer Satz, warum (k)eine Anfrage.',
 		'Regeln des Betriebs (Hinweise):',
 		liste(c.regeln.hinweis),
@@ -346,6 +350,7 @@ function kiErgebnis(antwort, cfg) {
 	// Schutz: keine Preise, keine Fragen, keine Links im KI-Teil (sonst neutraler Standardsatz).
 	if (/(€|\beur\b|\beuro\b|https?:|www\.|\?)/i.test(einleitung) || /\d{2,}/.test(einleitung)) einleitung = '';
 	const name = sauber(j.name, 60);
+	const passend = sauber(j.passendes_gewerk, 60);
 	return {
 		ist_anfrage: j.ist_anfrage === true,
 		grund: sauber(j.grund, 200),
@@ -354,6 +359,8 @@ function kiErgebnis(antwort, cfg) {
 		name: /^[\p{L}][\p{L} .'-]*$/u.test(name) ? name : '',
 		angaben: werte,
 		einleitung,
+		fremdes_gewerk: j.ist_anfrage === true && j.fremdes_gewerk === true,
+		passendes_gewerk: j.ist_anfrage === true && j.fremdes_gewerk === true && /^[\p{L}][\p{L} ,&/-]*$/u.test(passend) ? passend : '',
 	};
 }
 
@@ -384,7 +391,7 @@ function fehlende(cfg, angaben) {
 function entwurf({ cfg, ki, absender_name }) {
 	const c = cfg;
 	const f = fehlende(c, ki.angaben);
-	const art = f.pflicht.length ? ANFRAGE_STATUS.RUECKFRAGE : ANFRAGE_STATUS.ANTWORT;
+	const art = ki.fremdes_gewerk ? ANFRAGE_STATUS.FREMD : f.pflicht.length ? ANFRAGE_STATUS.RUECKFRAGE : ANFRAGE_STATUS.ANTWORT;
 	const name = ki.name || (/^[\p{L}][\p{L} .'-]{1,59}$/u.test(text(absender_name).trim()) ? text(absender_name).trim() : '');
 	const en = c.sprache === 'en';
 	const du = c.anrede_stil === 'Du';
@@ -395,7 +402,14 @@ function entwurf({ cfg, ki, absender_name }) {
 	const einl = en ? roh.charAt(0).toUpperCase() + roh.slice(1) : roh.charAt(0).toLowerCase() + roh.slice(1);
 	const t = [gruss, '', einl];
 	const fragen = art === ANFRAGE_STATUS.RUECKFRAGE ? f.fragen.map((a) => frageFuer(a, c)) : [];
-	if (fragen.length) {
+	if (art === ANFRAGE_STATUS.FREMD) {
+		// Fremdes Gewerk: freundliche Absage mit Empfehlung, keine Rückfragen, keine Zusagen.
+		const gw = text(c.gewerk_name || c.gewerk).trim();
+		const p = text(ki.passendes_gewerk).trim();
+		if (en) t.push('', `Unfortunately, this work is not part of our services${gw ? ` as a ${gw} business` : ''}.${p ? ` We recommend contacting a specialist for ${p}.` : ' We recommend contacting a specialist company for this work.'}`, '', 'If you need anything within our field in the future, we will be happy to help.');
+		else if (du) t.push('', `Leider gehören diese Arbeiten nicht zu unserem Leistungsbereich${gw ? ` als ${gw}-Betrieb` : ''}.${p ? ` Wir empfehlen dir, dich an einen Fachbetrieb für ${p} zu wenden.` : ' Wir empfehlen dir, dich dafür an einen passenden Fachbetrieb zu wenden.'}`, '', 'Wenn du in Zukunft etwas aus unserem Bereich brauchst, helfen wir dir gern weiter.');
+		else t.push('', `Leider gehören diese Arbeiten nicht zu unserem Leistungsbereich${gw ? ` als ${gw}-Betrieb` : ''}.${p ? ` Wir empfehlen Ihnen, sich an einen Fachbetrieb für ${p} zu wenden.` : ' Wir empfehlen Ihnen, sich dafür an einen passenden Fachbetrieb zu wenden.'}`, '', 'Wenn Sie in Zukunft etwas aus unserem Bereich benötigen, helfen wir Ihnen gern weiter.');
+	} else if (fragen.length) {
 		t.push('', en ? 'So that we can prepare a suitable offer, we still need a few details:' : du ? 'Damit wir dir ein passendes Angebot machen können, brauchen wir noch ein paar Angaben:' : 'Damit wir Ihnen ein passendes Angebot erstellen können, benötigen wir noch ein paar Angaben:', '', ...fragen.map((q) => `- ${q}`));
 		t.push('', en ? 'Thank you in advance.' : du ? 'Vielen Dank vorab!' : 'Vielen Dank vorab für Ihre Rückmeldung.');
 	} else {
@@ -424,8 +438,8 @@ function anfrageZeile({ cfg, mail, vorher, e, entwurf_id, jetzt, vorgang_id }) {
 		status: e.art,
 		art: e.art,
 		entwurf_id: text(entwurf_id),
-		grund: e.fehlende_pflicht.length ? `fehlt: ${e.fehlende_pflicht.join(', ')}`.slice(0, 200) : '',
-		erledigt_am: e.art === ANFRAGE_STATUS.ANTWORT ? new Date(jetzt).toISOString() : '',
+		grund: e.art === ANFRAGE_STATUS.FREMD ? 'fremdes gewerk' : e.fehlende_pflicht.length ? `fehlt: ${e.fehlende_pflicht.join(', ')}`.slice(0, 200) : '',
+		erledigt_am: e.art !== ANFRAGE_STATUS.RUECKFRAGE ? new Date(jetzt).toISOString() : '',
 		loeschen_ab: loeschenAb(jetzt, cfg),
 	};
 }

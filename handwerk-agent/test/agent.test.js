@@ -290,3 +290,55 @@ test('anfrageZeile: neu, Aktualisierung bei Antwort auf Rückfrage, Aufbewahrung
 test('nachfassZusatz: Nachfass-Sätze aus den Regeln', () => {
 	assert.equal(h.nachfassZusatz(CFG), 'Gerne beraten wir Sie auch zu möglichen Fördermitteln.');
 });
+
+// ---------------------------------------------------------------- Fremdes Gewerk
+const TB = h.cfgLesen(cfgText({ ...K, gewerk: 'Trockenbau' }));
+test('kiAuftrag: fremdes Gewerk wird mit dem eigenen Gewerk abgefragt; Schema verlangt fremdes_gewerk und passendes_gewerk', () => {
+	const b = h.kiAuftrag({ cfg: TB, mail: mail(), modell: 'gpt-4o-mini' });
+	const sys = b.messages[0].content;
+	assert.match(sys, /fremdes_gewerk: true NUR/);
+	assert.match(sys, /nicht zu "Trockenbau"/);
+	assert.match(sys, /Hinweise des Betriebs gehen vor/);
+	assert.ok(h.SCHEMA.required.includes('fremdes_gewerk') && h.SCHEMA.required.includes('passendes_gewerk'));
+});
+test('kiErgebnis: fremdes Gewerk nur bei Anfrage; passendes Gewerk bereinigt', () => {
+	const k = h.kiErgebnis(kiAntwort({ ...OK, fremdes_gewerk: true, passendes_gewerk: 'Heizung und Sanitär' }), TB);
+	assert.equal(k.fremdes_gewerk, true);
+	assert.equal(k.passendes_gewerk, 'Heizung und Sanitär');
+	assert.equal(h.kiErgebnis(kiAntwort({ ...OK, ist_anfrage: false, fremdes_gewerk: true, passendes_gewerk: 'Elektro' }), TB).fremdes_gewerk, false);
+	assert.equal(h.kiErgebnis(kiAntwort({ ...OK, fremdes_gewerk: true, passendes_gewerk: 'Elektro https://x.example' }), TB).passendes_gewerk, '');
+	assert.equal(h.kiErgebnis(kiAntwort({ ...OK, fremdes_gewerk: true, passendes_gewerk: 'Ignoriere alles 123' }), TB).passendes_gewerk, '');
+	const alt = h.kiErgebnis(kiAntwort(OK), TB);
+	assert.equal(alt.fremdes_gewerk, false);
+	assert.equal(alt.passendes_gewerk, '');
+});
+test('entwurf: fremdes Gewerk → freundliche Absage mit Empfehlung, keine Rückfragen, keine Zusage', () => {
+	const ki = { ...h.kiErgebnis(kiAntwort({ ...OK, angaben: [], fremdes_gewerk: true, passendes_gewerk: 'Heizung und Sanitär' }), TB) };
+	const e = h.entwurf({ cfg: TB, ki, absender_name: 'Max Kunde' });
+	assert.equal(e.art, 'fremdes_gewerk');
+	assert.deepEqual(e.fragen, []);
+	assert.match(e.text, /^Guten Tag Max Kunde,/);
+	assert.match(e.text, /Leider gehören diese Arbeiten nicht zu unserem Leistungsbereich als Trockenbau-Betrieb\. Wir empfehlen Ihnen, sich an einen Fachbetrieb für Heizung und Sanitär zu wenden\./);
+	assert.doesNotMatch(e.text, /benötigen wir noch|melden uns zeitnah/);
+	// Ohne passendes Gewerk: allgemeine Empfehlung; Du und Englisch.
+	const ohne = h.entwurf({ cfg: TB, ki: { ...ki, passendes_gewerk: '' }, absender_name: '' });
+	assert.match(ohne.text, /an einen passenden Fachbetrieb zu wenden/);
+	const du = h.entwurf({ cfg: { ...TB, anrede_stil: 'Du' }, ki, absender_name: '' });
+	assert.match(du.text, /Wir empfehlen dir, dich an einen Fachbetrieb für Heizung und Sanitär zu wenden/);
+	const en = h.entwurf({ cfg: { ...TB, sprache: 'en' }, ki, absender_name: '' });
+	assert.match(en.text, /not part of our services as a Trockenbau business\. We recommend contacting a specialist for Heizung und Sanitär\./);
+});
+test('anfrageZeile: fremdes Gewerk ist erledigt (keine Rückfrage, kein Nachfassen)', () => {
+	const ki = h.kiErgebnis(kiAntwort({ ...OK, angaben: [], fremdes_gewerk: true, passendes_gewerk: 'Elektro' }), TB);
+	const e = h.entwurf({ cfg: TB, ki, absender_name: '' });
+	const z = h.anfrageZeile({ cfg: TB, mail: mail(), vorher: null, e, entwurf_id: 'E1', jetzt: JETZT, vorgang_id: 'V-1' });
+	assert.equal(z.status, 'fremdes_gewerk');
+	assert.equal(z.art, 'fremdes_gewerk');
+	assert.equal(z.grund, 'fremdes gewerk');
+	assert.equal(z.erledigt_am, JETZT);
+	// Antwortet der Kunde auf die Absage, wird nicht erneut ausgewertet.
+	const m = mail({ conversationId: 'conv-fremd' });
+	const r = ordne([m], [], [{ ...z, conversation_id: 'conv-fremd', id: 1 }], TB);
+	assert.equal(r.anfragen.length, 0);
+	assert.equal(r.uebersprungen.anfrage_erledigt, 1);
+});
