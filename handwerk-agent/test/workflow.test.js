@@ -95,8 +95,13 @@ test('Vorlage: Nachfass-Schleife kehrt auf jedem Weg zurück', () => {
 	assert.deepEqual(ziele(WF, 'Je Angebot', 1), ['Antwortsuche vorbereiten']);
 	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 0), ['Änderung (Daten)']);
 	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 1), ['Nachfass-Text bauen']);
-	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 2), ['Änderung (Daten)']);
+	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 2), ['Bestätigung bauen']);
+	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 3), ['Änderung (Daten)']);
 	assert.deepEqual(ziele(WF, 'Nachfassen (Daten)', 0), ['Änderung (Daten)']);
+	assert.deepEqual(ziele(WF, 'Bestätigung bauen', 0), ['Bestätigung anlegen']);
+	assert.deepEqual(ziele(WF, 'Bestätigung anlegen', 0), ['Bestätigung befüllen']);
+	assert.deepEqual(ziele(WF, 'Bestätigung befüllen', 0), ['Bestätigung (Daten)']);
+	assert.deepEqual(ziele(WF, 'Bestätigung (Daten)', 0), ['Änderung (Daten)']);
 	assert.deepEqual(ziele(WF, 'Vorgang aktualisieren', 0), ['Je Angebot']);
 });
 test('Vorlage: Data Table hb_vorgaenge, immer mit kunde_id', () => {
@@ -273,12 +278,76 @@ test('Nachfassen (Daten): Entwurf angelegt → nachgefasst; Angebots-Mail weg �
 });
 test('Änderung (Daten): je nach Weg dieser Runde, immer mit Prüfzeitpunkt', async () => {
 	const d = (x) => ({ 'Kunde laden': NF, ...x });
-	assert.deepEqual((await lauf(WF, 'Änderung (Daten)', { daten: d({ Entscheiden: { weg: 'speichern', aenderung: { status: 'beantwortet' } } }) }))[0], { status: 'beantwortet', geprueft_am: NF.jetzt });
+	assert.deepEqual((await lauf(WF, 'Änderung (Daten)', { daten: d({ Entscheiden: { weg: 'speichern', aenderung: { faellig_am: 'x', grund: 'selbst nachgefasst' } } }) }))[0], { faellig_am: 'x', grund: 'selbst nachgefasst', geprueft_am: NF.jetzt });
 	assert.deepEqual((await lauf(WF, 'Änderung (Daten)', { daten: d({ Entscheiden: { weg: 'nachfassen', nr: 1 }, 'Nachfassen (Daten)': { grund: 'nachgefasst' } }) }))[0], { grund: 'nachgefasst', geprueft_am: NF.jetzt });
 	assert.deepEqual((await lauf(WF, 'Änderung (Daten)', { daten: d({ Entscheiden: { weg: 'nichts', grund: 'nicht_faellig' } }) }))[0], { geprueft_am: NF.jetzt });
 });
 test('Antwort gekommen?: auch „nichts“ (noch nicht fällig) führt zum Speichern des Prüfzeitpunkts', () => {
-	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 2), ['Änderung (Daten)']);
+	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 3), ['Änderung (Daten)']);
+});
+test('Antwortsuche: alle Lese-Nodes holen die Graph-ID (für den Bestätigungs-Entwurf)', () => {
+	for (const n of ['Verlauf lesen', 'Antworten per Kopfzeile lesen', 'Betreff-Suche lesen', 'Empfänger-Antworten lesen']) {
+		const sel = node(WF, n).parameters.queryParameters.parameters.find((x) => x.name === '$select').value;
+		assert.match(sel, /^id,/, n);
+	}
+});
+const KUNDEN_ANTWORT = { id: 'AAMkADantwort1', from: von('kunde@firma.example', 'Tim Gmail'), receivedDateTime: '2026-12-15T09:00:00Z', subject: 'AW: Ihr Angebot', bodyPreview: 'passt so' };
+test('Antwort gekommen?: beantwortet → bestaetigen; sonst nach weg', () => {
+	const sw = node(WF, 'Antwort gekommen?').parameters;
+	const ausdruck = sw.rules.values[0].conditions.conditions[0].leftValue.replace(/^=\{\{|\}\}$/g, '');
+	const weg = (json) => new Function('$json', `return (${ausdruck});`)(json);
+	assert.equal(weg({ weg: 'speichern', aenderung: { status: 'beantwortet' } }), 'bestaetigen');
+	assert.equal(weg({ weg: 'speichern', aenderung: { status: 'beendet', grund: 'unzustellbar' } }), 'speichern');
+	assert.equal(weg({ weg: 'speichern', aenderung: { faellig_am: 'x' } }), 'speichern');
+	assert.equal(weg({ weg: 'nachfassen', nr: 1 }), 'nachfassen');
+	assert.equal(weg({ weg: 'nichts' }), 'nichts');
+	assert.deepEqual(sw.rules.values.map((r) => r.outputKey), ['speichern', 'nachfassen', 'bestaetigen']);
+	assert.ok(sw.rules.values.every((r) => r.conditions.conditions[0].leftValue === sw.rules.values[0].conditions.conditions[0].leftValue));
+});
+const BST = { 'Kunde laden': NF, 'Je Angebot': ZEILE, Entscheiden: { weg: 'speichern', aenderung: { status: 'beantwortet' } } };
+test('Bestätigung bauen: Kundenantwort aus den Quellen, Anrede mit dem Namen aus dem Angebot, Dank, Signatur', async () => {
+	const [t] = await lauf(WF, 'Bestätigung bauen', { daten: { ...BST, 'Verlauf lesen': { statusCode: 200, body: { value: [KUNDEN_ANTWORT] } } } });
+	assert.equal(t.antwort_id, 'AAMkADantwort1');
+	assert.match(t.html, /Guten Tag Erika Muster/);
+	assert.doesNotMatch(t.html, /Tim Gmail/);
+	assert.match(t.html, /vielen Dank für Ihre Rückmeldung zu unserem Angebot vom 14\.12\.2026/);
+	assert.doesNotMatch(t.html, /€|Preis|Termin/);
+	// Nur über die Empfänger-Suche gefunden: auch gut.
+	const [e] = await lauf(WF, 'Bestätigung bauen', { daten: { ...BST, 'Verlauf lesen': leer, 'Empfänger-Antworten lesen': { statusCode: 200, body: { value: [KUNDEN_ANTWORT] } } } });
+	assert.equal(e.antwort_id, 'AAMkADantwort1');
+});
+test('Bestätigung bauen: Betreff-Suche nur mit Absender aus dem Angebot; nichts gefunden → keine antwort_id', async () => {
+	const fremd = { ...KUNDEN_ANTWORT, id: 'AAMkADfremd', from: von('jemand@anders.example') };
+	const [f] = await lauf(WF, 'Bestätigung bauen', { daten: { ...BST, 'Verlauf lesen': leer, 'Betreff-Suche lesen': { statusCode: 200, body: { value: [fremd] } } } });
+	assert.equal(f.antwort_id, '');
+	const [b] = await lauf(WF, 'Bestätigung bauen', { daten: { ...BST, 'Verlauf lesen': { statusCode: 500 }, 'Betreff-Suche lesen': { statusCode: 200, body: { value: [fremd, KUNDEN_ANTWORT] } } } });
+	assert.equal(b.antwort_id, 'AAMkADantwort1');
+	const [n] = await lauf(WF, 'Bestätigung bauen', { daten: BST });
+	assert.equal(n.antwort_id, '');
+	assert.match(n.html, /Guten Tag Erika Muster/);
+});
+const bstDaten = (angelegt, befuellt, id = 'x') => lauf(WF, 'Bestätigung (Daten)', { input: [befuellt], daten: { Entscheiden: { weg: 'speichern', aenderung: { status: 'beantwortet', grund: 'antwort über verlauf', erledigt_am: NF.jetzt } }, 'Bestätigung bauen': { antwort_id: id }, 'Bestätigung anlegen': angelegt } });
+test('Bestätigung (Daten): Entwurf angelegt → beantwortet mit entwurf_id; Antwort weg → beantwortet ohne Entwurf; HTTP-Fehler → Fehler', async () => {
+	const [o] = await bstDaten({ statusCode: 201, body: { id: ENTWURF_ID } }, { statusCode: 200 });
+	assert.equal(o.status, 'beantwortet');
+	assert.equal(o.entwurf_id, ENTWURF_ID);
+	assert.equal(o.art, 'bestaetigung');
+	assert.equal(o.grund, 'antwort über verlauf, bestätigung als entwurf');
+	const [w] = await bstDaten({ statusCode: 404 }, {});
+	assert.equal(w.status, 'beantwortet');
+	assert.equal(w.entwurf_id, undefined);
+	assert.match(w.grund, /antwort-mail nicht gefunden/);
+	const [k] = await bstDaten({ statusCode: 400 }, {}, '');
+	assert.equal(k.status, 'beantwortet');
+	assert.match(k.grund, /keine antwort-mail-id/);
+	await assert.rejects(bstDaten({ statusCode: 500 }, {}), /Bestätigung anlegen fehlgeschlagen \(HTTP 500\)/);
+	await assert.rejects(bstDaten({ statusCode: 201, body: { id: ENTWURF_ID } }, { statusCode: 400 }), /Bestätigung befüllen fehlgeschlagen \(HTTP 400\)/);
+});
+test('Änderung (Daten): beantwortet → Daten aus „Bestätigung (Daten)“; unzustellbar → Änderung aus Entscheiden', async () => {
+	const [o] = await lauf(WF, 'Änderung (Daten)', { daten: { 'Kunde laden': NF, Entscheiden: { weg: 'speichern', aenderung: { status: 'beantwortet' } }, 'Bestätigung (Daten)': { status: 'beantwortet', entwurf_id: ENTWURF_ID } } });
+	assert.deepEqual(o, { status: 'beantwortet', entwurf_id: ENTWURF_ID, geprueft_am: NF.jetzt });
+	const [u] = await lauf(WF, 'Änderung (Daten)', { daten: { 'Kunde laden': NF, Entscheiden: { weg: 'speichern', aenderung: { status: 'beendet', grund: 'unzustellbar' } } } });
+	assert.deepEqual(u, { status: 'beendet', grund: 'unzustellbar', geprueft_am: NF.jetzt });
 });
 test('Offene aufteilen: nur offene, fällige zuerst (älteste Frist), dann am längsten nicht geprüfte, höchstens 30', async () => {
 	const faellig = [...Array(5)].map((_, i) => ({ ...ZEILE, id: i, faellig_am: `2026-12-1${5 - i}T00:00:00Z` }));

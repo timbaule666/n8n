@@ -13,6 +13,7 @@ const S = `${K}.cfg`;
 const P = `{{ encodeURIComponent(${S}.postfach) }}`;
 const TABELLE = 'hb_vorgaenge';
 const PROP_HB = 'String {00020329-0000-0000-C000-000000000046} Name HB-Vorgang-ID';
+const WEICHE_WEG = "{{ $json.weg === 'speichern' && $json.aenderung && $json.aenderung.status === 'beantwortet' ? 'bestaetigen' : $json.weg }}";
 const VOLL = { response: { response: { fullResponse: true, neverError: true, responseFormat: 'json' } } };
 const TEXT_BODY = { 'Prefer': 'outlook.body-content-type="text"' };
 
@@ -53,7 +54,7 @@ function weiche(wf, name, pos, feld, wege, fallback) {
 		mode: 'rules',
 		rules: {
 			values: wege.map(([wert, ausgang]) => ({
-				conditions: bedingungen([bedingung(`={{ $json.${feld} }}`, { type: 'string', operation: 'equals' }, wert)]),
+				conditions: bedingungen([bedingung(feld.startsWith('{{') ? `=${feld}` : `={{ $json.${feld} }}`, { type: 'string', operation: 'equals' }, wert)]),
 				renameOutput: true,
 				outputKey: ausgang || wert,
 			})),
@@ -72,7 +73,7 @@ module.exports = function () {
 		'## Handwerk-Agent (je Kunde eine Kopie)',
 		'**Zweck:** Anfragen & Angebote für Handwerk und Bau (SHK, Elektro, Dachdecker, Metallbau, Fensterbau, Trockenbau). Einstellungen und Regeln kommen bei **jedem Lauf** aus dem Google Sheet „Handwerk-Agent Config“ (eigener Abschnitt im Blatt Kunden + Regeln des Gewerks). Es wird **nie** gesendet – nur Entwürfe in Outlook. **Aktiv: nein** im Sheet → die Kopie beendet sich sofort.',
 		'**Alle 10 Minuten – Mails:** Posteingang seit dem letzten Lauf → Anfrage? (KI ohne Tools; Mailinhalt gilt als nicht vertrauenswürdig) → Angaben auslesen → fehlt eine Pflichtangabe: **Rückfrage-Entwurf** (Fragen aus dem Sheet, höchstens 3), sonst **Antwort-Entwurf**. Antwortet der Kunde auf die Rückfrage, wird die Anfrage neu ausgewertet. Gesendete Elemente → Angebot? (Wörter aus „Angebot erkennen“) → zum Nachfassen merken.',
-		'**Stündlich 6–19 Uhr – Nachfassen:** fällige Angebote → Antwort gekommen (Verlauf, Kopfzeile, Betreff, Empfänger)? → sonst **Nachfass-Entwurf** mit Nachfass-Satz aus dem Sheet. Unzustellbar → Vorgang beendet. Fristen in Werktagen (Feiertage, Bundesland, freie Tage) oder Kalendertagen.',
+		'**Stündlich 6–19 Uhr – Nachfassen:** alle offenen Angebote → Antwort gekommen (Verlauf, Kopfzeile, Betreff, Empfänger)? → Antwort da: „beantwortet“ + **Bestätigungs-Entwurf** auf die Kundenantwort (auch vor der Frist) → erst nach der Frist ohne Antwort: **Nachfass-Entwurf** mit Nachfass-Satz aus dem Sheet. Unzustellbar → Vorgang beendet. Fristen in Werktagen (Feiertage, Bundesland, freie Tage) oder Kalendertagen.',
 		'**Neue Kopie (≈ 15 Min.):** 1) Abschnitt im Sheet anlegen. 2) Vorlage duplizieren, Name „Handwerk-Agent – <kunde_id>“, im Node „Einstellungen“ kunde_id eintragen. 3) Outlook-Credential in allen Graph-Nodes, OpenAI-Credential in „KI fragen“, Google-Sheets-Credential in „Config lesen“. 4) Settings → Error Workflow: „Handwerk-Agent – Fehleralarm“. 5) Testmail schicken, veröffentlichen.',
 		'**Fehler:** jeder Abbruch geht an den Fehler-Workflow → Telegram (erste Zeile = Firmenname). Die Tabelle hb_vorgaenge teilen sich alle Kopien (Spalte kunde_id).',
 		'**Logik (Repo handwerk-agent/):** src/config.js (Sheet), src/agent.js (Einordnen, KI, Entwurf), src/angebote.js + src/ipsVerlauf.js (Antwort-Erkennung, Nachfass-Text), src/ipsAngebot.js + src/fristen.js (Werktage, Feiertage, „gültig bis“). Nicht hier bearbeiten, sondern im Repo.',
@@ -269,19 +270,19 @@ return [{ json: { filter_verlauf: "conversationId eq '" + q(z.conversation_id) +
 `);
 	const lesenOpt = { retryOnFail: false, executeOnce: true };
 	const verlauf = graph(wf, 'Verlauf lesen', [2220, 380], 'GET', `=${GRAPH}/users/${P}/messages`, {
-		query: { $filter: '={{ $json.filter_verlauf }}', $select: 'from,receivedDateTime,sentDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '100' },
+		query: { $filter: '={{ $json.filter_verlauf }}', $select: 'id,from,receivedDateTime,sentDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '100' },
 		node: lesenOpt,
 	}, VOLL);
 	const kopfzeile = graph(wf, 'Antworten per Kopfzeile lesen', [2440, 380], 'GET', `=${GRAPH}/users/${P}/messages`, {
-		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_kopfzeile }}", $select: 'from,receivedDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '50' },
+		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_kopfzeile }}", $select: 'id,from,receivedDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '50' },
 		node: lesenOpt,
 	}, VOLL);
 	const betreffSuche = graph(wf, 'Betreff-Suche lesen', [2660, 380], 'GET', `=${GRAPH}/users/${P}/messages`, {
-		query: { $search: "={{ $('Antwortsuche vorbereiten').first().json.suche_betreff || '\"subject:keinsuchbegriffvorhanden\"' }}", $select: 'from,receivedDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '50' },
+		query: { $search: "={{ $('Antwortsuche vorbereiten').first().json.suche_betreff || '\"subject:keinsuchbegriffvorhanden\"' }}", $select: 'id,from,receivedDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '50' },
 		node: lesenOpt,
 	}, VOLL);
 	const antworten = graph(wf, 'Empfänger-Antworten lesen', [2880, 380], 'GET', `=${GRAPH}/users/${P}/messages`, {
-		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_absender }}", $select: 'from,receivedDateTime,isDraft,subject,bodyPreview', $top: '50' },
+		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_absender }}", $select: 'id,from,receivedDateTime,isDraft,subject,bodyPreview', $top: '50' },
 		node: lesenOpt,
 	}, VOLL);
 	const entscheiden = wf.code('Entscheiden', [3100, 380], ['angebote', 'fristen', 'ipsAngebot', 'ipsVerlauf'], `
@@ -311,7 +312,8 @@ if (r.letzteEigene) {
 }
 return [{ json: { weg: 'nachfassen', nr: Number(z.nachfass_nr || 0) + 1 } }];
 `);
-	const antwortWeiche = weiche(wf, 'Antwort gekommen?', [3320, 380], 'weg', [['speichern'], ['nachfassen']], 'nichts');
+	// Beantwortet → eigener Ausgang „bestaetigen“ (Bestätigungs-Entwurf); „Entscheiden“ selbst bleibt unverändert.
+	const antwortWeiche = weiche(wf, 'Antwort gekommen?', [3320, 380], WEICHE_WEG, [['speichern'], ['nachfassen'], ['bestaetigen']], 'nichts');
 
 	// ---------------------------------------------------------------- Nachfass-Entwurf
 	const textBauen = wf.code('Nachfass-Text bauen', [3540, 480], ['angebote', 'entwurf', 'ipsAngebot', 'agent'], `
@@ -358,12 +360,50 @@ const n = angebote.nachNachfassen({ zeile: z, angebote: { ...c.angebote, tage },
 if (n.faellig_am) n.faellig_am = ipsAngebot.faellig(jetzt, tage, c, { faelligAm: angebote.faelligAm, feiertage: fristen.feiertage });
 return [{ json: { ...n, grund: 'nachgefasst' } }];
 `);
+	// ---------------------------------------------------------------- Bestätigungs-Entwurf (Kunde hat aufs Angebot geantwortet)
+	const bstText = wf.code('Bestätigung bauen', [3540, 680], ['angebote', 'entwurf'], `
+const c = ${S};
+const z = $('Je Angebot').first().json;
+const e = angebote.empfaengerLesen(z);
+const lesen = (n) => { try { const r = $(n).first().json; return Number(r && r.statusCode) === 200 && r.body && Array.isArray(r.body.value) ? r.body.value : []; } catch (x) { return []; } };
+// Kundenantwort suchen: Verlauf, Kopfzeile, Empfänger; aus der Betreff-Suche nur Mails von einem Empfänger des Angebots.
+const empf = new Set([...e.an, ...e.cc].map((r) => r.adresse));
+const vonEmpfaenger = (m) => empf.has(String((m.from && m.from.emailAddress && m.from.emailAddress.address) || '').trim().toLowerCase());
+const messages = [...lesen('Verlauf lesen'), ...lesen('Antworten per Kopfzeile lesen'), ...lesen('Empfänger-Antworten lesen'), ...lesen('Betreff-Suche lesen').filter(vonEmpfaenger)];
+const k = angebote.kundenAntwort({ messages, postfach: c.postfach, seit: z.gesendet_am }) || {};
+// Anrede: der Name, an den das Angebot ging (der Anzeigename der Antwort ist oft nicht der Kunde selbst).
+const erster = e.an.find((r) => r.adresse === k.adresse) || e.an[0] || e.cc[0] || {};
+const t = angebote.bestaetigungText({ config: c, name: erster.name || k.name || '', gesendet_am: z.gesendet_am, zone: c.zeitzone, entwurf });
+return [{ json: { html: t.html, antwort_id: String(k.id || '') } }];
+`);
+	const bstAnlegen = graph(wf, 'Bestätigung anlegen', [3760, 680], 'POST',
+		`=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.antwort_id || 'antwort-fehlt') }}/createReply`,
+		{ body: '={}', node: { retryOnFail: false } }, VOLL);
+	const bstBefuellen = graph(wf, 'Bestätigung befüllen', [3980, 680], 'PATCH', `=${GRAPH}/users/${P}/messages/{{ encodeURIComponent(($json.body && $json.body.id) || 'entwurf-fehlt') }}`, {
+		body: `={{ JSON.stringify({ body: { contentType: 'HTML', content: $('Bestätigung bauen').first().json.html }, singleValueExtendedProperties: [{ id: ${JSON.stringify(PROP_HB)}, value: $('Je Angebot').first().json.vorgang_id }] }) }}`,
+		node: { retryOnFail: false },
+	}, VOLL);
+	const bstDaten = wf.code('Bestätigung (Daten)', [4200, 680], [], `
+const d = $('Entscheiden').first().json;
+const angelegt = $('Bestätigung anlegen').first().json || {};
+const befuellt = $input.first().json || {};
+// Keine Antwort-Mail mit ID gefunden: als beantwortet speichern, nur ohne Entwurf.
+if (!$('Bestätigung bauen').first().json.antwort_id) return [{ json: { ...d.aenderung, grund: d.aenderung.grund + ' (bestätigung: keine antwort-mail-id)' } }];
+// Kundenantwort gibt es nicht mehr (gelöscht/verschoben): trotzdem als beantwortet speichern, nur ohne Entwurf.
+if (Number(angelegt.statusCode) === 404) return [{ json: { ...d.aenderung, grund: d.aenderung.grund + ' (bestätigung: antwort-mail nicht gefunden)' } }];
+// Technischer Fehler: Lauf abbrechen (Fehler-Alarm); das Angebot bleibt offen, der nächste Lauf versucht es erneut.
+for (const [was, r, soll] of [['Bestätigung anlegen', angelegt, 201], ['Bestätigung befüllen', befuellt, 200]]) {
+	if (Number(r.statusCode) !== soll) throw new Error(was + ' fehlgeschlagen (HTTP ' + (Number(r.statusCode) || 'keine Antwort') + ')');
+}
+return [{ json: { ...d.aenderung, entwurf_id: String(angelegt.body.id), art: 'bestaetigung', grund: d.aenderung.grund + ', bestätigung als entwurf' } }];
+`);
 	const aenderung = wf.code('Änderung (Daten)', [4640, 300], [], `
-// Änderung aus dem Zweig, der in dieser Runde gelaufen ist (beantwortet / selbst nachgefasst / unzustellbar / nachgefasst /
+// Änderung aus dem Zweig, der in dieser Runde gelaufen ist (beantwortet + Bestätigung / beantwortet / selbst nachgefasst / unzustellbar / nachgefasst /
 // noch nicht fällig). Immer mit Prüfzeitpunkt: die am längsten nicht geprüften offenen Angebote kommen im nächsten Lauf zuerst dran.
 const d = $('Entscheiden').first().json;
 const geprueft_am = new Date(${K}.jetzt).toISOString();
 if (d.weg === 'nachfassen') return [{ json: { ...$('Nachfassen (Daten)').first().json, geprueft_am } }];
+if (d.weg === 'speichern' && d.aenderung && d.aenderung.status === 'beantwortet') return [{ json: { ...$('Bestätigung (Daten)').first().json, geprueft_am } }];
 if (d.weg === 'speichern') return [{ json: { ...d.aenderung, geprueft_am } }];
 return [{ json: { geprueft_am } }];
 `);
@@ -395,8 +435,10 @@ return [{ json: { geprueft_am } }];
 	wf.kette(vorbereiten, verlauf, kopfzeile, betreffSuche, antworten, entscheiden, antwortWeiche);
 	wf.verbinde(antwortWeiche, aenderung, 0);
 	wf.verbinde(antwortWeiche, textBauen, 1);
-	wf.verbinde(antwortWeiche, aenderung, 2);
+	wf.verbinde(antwortWeiche, bstText, 2);
+	wf.verbinde(antwortWeiche, aenderung, 3);
 	wf.kette(textBauen, mailSuchen, nfAnlegen, nfBefuellen, nfDaten, aenderung);
+	wf.kette(bstText, bstAnlegen, bstBefuellen, bstDaten, aenderung);
 	wf.kette(aenderung, aktualisieren, jeAngebot);
 	return wf;
 };

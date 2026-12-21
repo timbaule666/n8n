@@ -149,3 +149,35 @@ test('followUpKarte: Aufbau nach Vorgabe, Datum und Uhrzeit in der Zone des Kund
 	assert.match(kurz.karte.body[1].text, /seit 1 Tag unbeantwortet/);
 	assert.equal(kurz.karte.actions, undefined);
 });
+
+test('kundenAntwort: neueste echte Antwort von außen mit ID; Kollegen, Abwesenheit, NDR, Entwurf, alt, ohne ID zählen nicht', () => {
+	const v = (adr, name = '') => ({ emailAddress: { address: adr, name } });
+	const P = 'angebote@mueller-shk.example';
+	const S = '2026-12-14T10:00:00Z';
+	const ms = [
+		{ id: 'a1', from: v('kunde@firma.example', 'Erika'), receivedDateTime: '2026-12-15T09:00:00Z', subject: 'AW: Angebot' },
+		{ id: 'a2', from: v('kunde@firma.example', 'Erika'), receivedDateTime: '2026-12-16T09:00:00Z', subject: 'AW: Angebot' },
+		{ id: 'k1', from: v('chef@mueller-shk.example'), receivedDateTime: '2026-12-17T09:00:00Z', subject: 'AW: Angebot' },
+		{ id: 'n1', from: v('kunde@firma.example'), receivedDateTime: '2026-12-17T10:00:00Z', subject: 'Automatische Antwort: Angebot' },
+		{ id: 'd1', from: v('MAILER-DAEMON@mx.example'), receivedDateTime: '2026-12-17T11:00:00Z', subject: 'Unzustellbar: Angebot' },
+		{ id: 'e1', from: v('kunde@firma.example'), receivedDateTime: '2026-12-17T12:00:00Z', subject: 'AW', isDraft: true },
+		{ id: 'alt', from: v('kunde@firma.example'), receivedDateTime: '2026-12-13T12:00:00Z', subject: 'Anfrage' },
+		{ from: v('kunde@firma.example'), receivedDateTime: '2026-12-18T12:00:00Z', subject: 'AW: ohne id' },
+	];
+	assert.deepEqual(a.kundenAntwort({ messages: ms, postfach: P, seit: S }), { id: 'a2', adresse: 'kunde@firma.example', name: 'Erika', zeit: '2026-12-16T09:00:00.000Z' });
+	assert.equal(a.kundenAntwort({ messages: ms.slice(2), postfach: P, seit: S }), null);
+	assert.equal(a.kundenAntwort({ messages: null, postfach: P, seit: S }), null);
+	assert.equal(a.kundenAntwort({ messages: ms, postfach: P, seit: 'kaputt' }), null);
+});
+test('bestaetigungText: Sie, Du, Englisch; kein Preis, kein Termin; Signatur und KI-Hinweis', () => {
+	const sie = a.bestaetigungText({ config: CFG, name: 'Max Muster', gesendet_am: '2026-12-14T10:00:00Z', entwurf });
+	assert.match(sie.text, /^Guten Tag Max Muster,\n\nvielen Dank für Ihre Rückmeldung zu unserem Angebot vom 14\.12\.2026\. Wir haben Ihre Nachricht erhalten/);
+	assert.ok(sie.html.includes(String(CFG.signatur || '').split('\n')[0].replace(/&/g, '&amp;')));
+	const du = a.bestaetigungText({ config: { ...CFG, anrede_stil: 'Du' }, name: '', gesendet_am: '2026-12-14T10:00:00Z', entwurf });
+	assert.match(du.text, /^Hallo,\n\nvielen Dank für deine Rückmeldung/);
+	const en = a.bestaetigungText({ config: { ...CFG, sprache: 'en' }, name: 'John Doe', gesendet_am: 'kaputt', entwurf });
+	assert.match(en.text, /^Dear John Doe,\n\nthank you for your reply to our offer\. We have received/);
+	const unsicher = a.bestaetigungText({ config: CFG, name: 'x@y.de', gesendet_am: '2026-12-14T10:00:00Z', entwurf });
+	assert.match(unsicher.text, /^Guten Tag,/);
+	for (const t of [sie.text, du.text, en.text]) assert.doesNotMatch(t, /€|Preis|Termin|price/i);
+});

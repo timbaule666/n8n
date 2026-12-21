@@ -216,6 +216,51 @@ function verlaufAuswerten({ messages, postfach, seit }) {
 	return r;
 }
 
+/**
+ * Die neueste echte Kundenantwort auf das Angebot (gleiche Regeln wie verlaufAuswerten: von außerhalb der Firma,
+ * nach dem Angebot, kein Entwurf, keine Abwesenheitsnotiz, keine Unzustellbar-Meldung) – für den Bestätigungs-Entwurf.
+ * @returns {{ id: string, adresse: string, name: string, zeit: string }|null} null, wenn keine Antwort mit Graph-ID da ist
+ */
+function kundenAntwort({ messages, postfach, seit }) {
+	const eigen = domain(postfach);
+	const grenze = new Date(seit).getTime();
+	if (!Number.isFinite(grenze)) return null;
+	let beste = null;
+	for (const m of messages || []) {
+		if (!m || m.isDraft === true || !text(m.id).trim()) continue;
+		const t = new Date(m.receivedDateTime || m.sentDateTime).getTime();
+		if (!Number.isFinite(t) || t <= grenze) continue;
+		const von = adresse(m.from);
+		if (!von.includes('@') || domain(von) === eigen) continue;
+		if (istUnzustellbar(m) || istAutoAntwort(m)) continue;
+		if (!beste || t > beste.t) beste = { t, id: text(m.id).trim(), adresse: von, name: text(m.from && m.from.emailAddress && m.from.emailAddress.name).trim() };
+	}
+	return beste ? { id: beste.id, adresse: beste.adresse, name: beste.name, zeit: new Date(beste.t).toISOString() } : null;
+}
+
+/**
+ * Bestätigungs-Entwurf auf die Kundenantwort zum Angebot: Dank, Nachricht erhalten, man meldet sich.
+ * Keine Zusagen zu Preis oder Termin – der Mitarbeiter ergänzt vor dem Senden.
+ */
+function bestaetigungText({ config, name, gesendet_am, zone, entwurf }) {
+	const n = entwurf.sichererName(name);
+	const z = zone || config.zeitzone || 'Europe/Berlin';
+	const datum = datumText(gesendet_am, z, config.sprache);
+	let t;
+	if (config.sprache === 'en') {
+		t = [n ? `Dear ${n},` : 'Hello,', '',
+			`thank you for your reply to our offer${datum ? ` of ${datum}` : ''}. We have received your message and will get back to you shortly.`];
+	} else if (config.anrede_stil === 'Du') {
+		t = [n ? `Hallo ${n},` : 'Hallo,', '',
+			`vielen Dank für deine Rückmeldung zu unserem Angebot${datum ? ` vom ${datum}` : ''}. Wir haben deine Nachricht erhalten und melden uns zeitnah bei dir.`];
+	} else {
+		t = [n ? `Guten Tag ${n},` : 'Guten Tag,', '',
+			`vielen Dank für Ihre Rückmeldung zu unserem Angebot${datum ? ` vom ${datum}` : ''}. Wir haben Ihre Nachricht erhalten und melden uns zeitnah bei Ihnen.`];
+	}
+	const txt = t.join('\n');
+	return { text: txt, html: entwurf.zuHtml(txt, config, '') };
+}
+
 /** Teams-Karte „Angebot nicht zugestellt“ (IPS Angebotsüberwachung). */
 function unzustellbarKarte({ zeile, zone }) {
 	const z = zeile || {};
@@ -416,4 +461,4 @@ function abschluss(jetzt, aufbewahrung_tage) {
 	return { erledigt_am: j.toISOString(), loeschen_ab: new Date(j.getTime() + tage * TAG_MS).toISOString() };
 }
 
-module.exports = { STATUS, istAngebot, istAgentenMail, externeEmpfaenger, faelligAm, erfassungPruefen, antwortErhalten, istAutoAntwort, istUnzustellbar, verlaufAuswerten, unzustellbarKarte, datumText, nachfassText, empfaengerLesen, karteHtml, followUpKarte, neueZeile, entscheiden, nachNachfassen, abschluss };
+module.exports = { STATUS, istAngebot, istAgentenMail, externeEmpfaenger, faelligAm, erfassungPruefen, antwortErhalten, istAutoAntwort, istUnzustellbar, verlaufAuswerten, kundenAntwort, bestaetigungText, unzustellbarKarte, datumText, nachfassText, empfaengerLesen, karteHtml, followUpKarte, neueZeile, entscheiden, nachNachfassen, abschluss };
