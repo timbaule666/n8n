@@ -1734,6 +1734,12 @@
               "neverError": true,
               "responseFormat": "json"
             }
+          },
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
           }
         },
         "sendBody": true,

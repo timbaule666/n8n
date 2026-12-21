@@ -484,7 +484,9 @@ if (Number(r.statusCode) !== 200 || !r.body || !Array.isArray(r.body.value)) ret
 return labels.fehlende(${S}, r.body.value).map((json) => ({ json }));
 `);
 	const labelAnlegen = graph(wf, 'Label anlegen', [1560, 560], 'POST', `=${GRAPH}/users/${P}/outlook/masterCategories`,
-		{ body: '={{ JSON.stringify({ displayName: $json.displayName, color: $json.color }) }}', node: { retryOnFail: false } }, VOLL);
+		{ body: '={{ JSON.stringify({ displayName: $json.displayName, color: $json.color }) }}', node: { retryOnFail: false } },
+		// Einzeln mit Pause: parallele Aufrufe scheitern an der Kategorienliste (409) bzw. Drosselung (429).
+		{ ...VOLL, batching: { batch: { batchSize: 1, batchInterval: 1500 } } });
 
 	// ---------------------------------------------------------------- Verbindungen
 	wf.kette(takt, einstellungen);
