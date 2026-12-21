@@ -312,21 +312,13 @@ test('kiErgebnis: fremdes Gewerk nur bei Anfrage; passendes Gewerk bereinigt', (
 	assert.equal(alt.fremdes_gewerk, false);
 	assert.equal(alt.passendes_gewerk, '');
 });
-test('entwurf: fremdes Gewerk → freundliche Absage mit Empfehlung, keine Rückfragen, keine Zusage', () => {
-	const ki = { ...h.kiErgebnis(kiAntwort({ ...OK, angaben: [], fremdes_gewerk: true, passendes_gewerk: 'Heizung und Sanitär' }), TB) };
+test('entwurf: fremdes Gewerk → kein Entwurf (nur Label), keine Rückfragen', () => {
+	const ki = h.kiErgebnis(kiAntwort({ ...OK, angaben: [], fremdes_gewerk: true, passendes_gewerk: 'Heizung und Sanitär' }), TB);
 	const e = h.entwurf({ cfg: TB, ki, absender_name: 'Max Kunde' });
 	assert.equal(e.art, 'fremdes_gewerk');
 	assert.deepEqual(e.fragen, []);
-	assert.match(e.text, /^Guten Tag Max Kunde,/);
-	assert.match(e.text, /Leider gehören diese Arbeiten nicht zu unserem Leistungsbereich als Trockenbau-Betrieb\. Wir empfehlen Ihnen, sich an einen Fachbetrieb für Heizung und Sanitär zu wenden\./);
-	assert.doesNotMatch(e.text, /benötigen wir noch|melden uns zeitnah/);
-	// Ohne passendes Gewerk: allgemeine Empfehlung; Du und Englisch.
-	const ohne = h.entwurf({ cfg: TB, ki: { ...ki, passendes_gewerk: '' }, absender_name: '' });
-	assert.match(ohne.text, /an einen passenden Fachbetrieb zu wenden/);
-	const du = h.entwurf({ cfg: { ...TB, anrede_stil: 'Du' }, ki, absender_name: '' });
-	assert.match(du.text, /Wir empfehlen dir, dich an einen Fachbetrieb für Heizung und Sanitär zu wenden/);
-	const en = h.entwurf({ cfg: { ...TB, sprache: 'en' }, ki, absender_name: '' });
-	assert.match(en.text, /not part of our services as a Trockenbau business\. We recommend contacting a specialist for Heizung und Sanitär\./);
+	assert.equal(e.text, '');
+	assert.equal(e.html, '');
 });
 test('anfrageZeile: fremdes Gewerk ist erledigt (keine Rückfrage, kein Nachfassen)', () => {
 	const ki = h.kiErgebnis(kiAntwort({ ...OK, angaben: [], fremdes_gewerk: true, passendes_gewerk: 'Elektro' }), TB);
@@ -335,6 +327,7 @@ test('anfrageZeile: fremdes Gewerk ist erledigt (keine Rückfrage, kein Nachfass
 	assert.equal(z.status, 'fremdes_gewerk');
 	assert.equal(z.art, 'fremdes_gewerk');
 	assert.equal(z.grund, 'fremdes gewerk');
+	assert.equal(h.anfrageZeile({ cfg: TB, mail: mail(), vorher: null, e: { ...e, passendes_gewerk: 'Elektro' }, entwurf_id: '', jetzt: JETZT, vorgang_id: 'V-2' }).grund, 'fremdes gewerk: Elektro');
 	assert.equal(z.erledigt_am, JETZT);
 	// Antwortet der Kunde auf die Absage, wird nicht erneut ausgewertet.
 	const m = mail({ conversationId: 'conv-fremd' });

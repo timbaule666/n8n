@@ -51,11 +51,11 @@ test('Vorlage: gültig (Validator), Name, Zeitpläne alle 10 Minuten und stündl
 	assert.equal(WF.settings.timezone, 'Europe/Berlin');
 	assert.equal(WF.settings.saveDataSuccessExecution, 'none');
 });
-test('Vorlage: kein Startpunkt-Aufruf, kein Teams, keine Kategorien, kein Senden, kein Webhook', () => {
+test('Vorlage: kein Startpunkt-Aufruf, kein Teams, kein Senden, kein Webhook', () => {
 	const typen = new Set(WF.nodes.map((n) => n.type));
 	for (const t of ['n8n-nodes-base.executeWorkflowTrigger', 'n8n-nodes-base.executeWorkflow', 'n8n-nodes-base.microsoftTeams', 'n8n-nodes-base.webhook', 'n8n-nodes-base.telegram']) assert.ok(!typen.has(t), t);
 	const text = JSON.stringify(WF);
-	assert.doesNotMatch(text, /microsoftTeamsOAuth2Api|\/teams\/|masterCategories|"categories"|sendMail|\/send"/);
+	assert.doesNotMatch(text, /microsoftTeamsOAuth2Api|\/teams\/|sendMail|\/send"/);
 });
 test('Vorlage: je Kunde nur kunde_id im Node "Einstellungen"; keine echten IDs im Repo', () => {
 	const e = node(WF, 'Einstellungen').parameters.jsCode;
@@ -78,7 +78,10 @@ test('Vorlage: Weiche nach Aufgabe (mails / nachfassen)', () => {
 	assert.deepEqual(ziele(WF, 'Config lesen', 0), ['Kunde laden']);
 	assert.deepEqual(ziele(WF, 'Kunde laden', 0), ['Was ist zu tun?']);
 	assert.deepEqual(ziele(WF, 'Was ist zu tun?', 0), ['Posteingang lesen']);
-	assert.deepEqual(ziele(WF, 'Was ist zu tun?', 1), ['Alte Vorgänge löschen']);
+	assert.deepEqual(ziele(WF, 'Was ist zu tun?', 1), ['Alte Vorgänge löschen', 'Labels lesen']);
+	assert.deepEqual(ziele(WF, 'Labels lesen', 0), ['Fehlende Labels']);
+	assert.deepEqual(ziele(WF, 'Fehlende Labels', 0), ['Label anlegen']);
+	assert.deepEqual(ziele(WF, 'Label anlegen', 0), []);
 });
 test('Vorlage: Mail-Schleife kehrt auf jedem Weg zurück, Zeitpunkt erst am Ende', () => {
 	assert.deepEqual(ziele(WF, 'Je Mail', 0), ['Zeitpunkt merken']);
@@ -86,8 +89,15 @@ test('Vorlage: Mail-Schleife kehrt auf jedem Weg zurück, Zeitpunkt erst am Ende
 	assert.deepEqual(ziele(WF, 'Anfrage oder Angebot?', 0), ['Angebot merken']);
 	assert.deepEqual(ziele(WF, 'Anfrage oder Angebot?', 1), ['KI-Auftrag bauen']);
 	assert.deepEqual(ziele(WF, 'Anfrage oder Angebot?', 2), ['Je Mail']);
-	assert.deepEqual(ziele(WF, 'Angebot merken', 0), ['Je Mail']);
-	assert.deepEqual(ziele(WF, 'Anfrage?', 1), ['Je Mail']);
+	assert.deepEqual(ziele(WF, 'Angebot merken', 0), ['Angebot-Label']);
+	assert.deepEqual(ziele(WF, 'Angebot-Label', 0), ['Angebot markieren']);
+	assert.deepEqual(ziele(WF, 'Angebot markieren', 0), ['Je Mail']);
+	assert.deepEqual(ziele(WF, 'Anfrage?', 0), ['Antwort-Entwurf anlegen']);
+	assert.deepEqual(ziele(WF, 'Anfrage?', 1), ['Anfrage markieren']);
+	assert.deepEqual(ziele(WF, 'Anfrage?', 2), ['Je Mail']);
+	assert.deepEqual(ziele(WF, 'Anfrage (Daten)', 0), ['Anfrage markieren']);
+	assert.deepEqual(ziele(WF, 'Anfrage markieren', 0), ['Anfrage (Zeile)']);
+	assert.deepEqual(ziele(WF, 'Anfrage (Zeile)', 0), ['Anfrage speichern']);
 	assert.deepEqual(ziele(WF, 'Anfrage speichern', 0), ['Je Mail']);
 	assert.equal(node(WF, 'Anfrage oder Angebot?').parameters.options.fallbackOutput, 'extra');
 });
@@ -102,7 +112,13 @@ test('Vorlage: Nachfass-Schleife kehrt auf jedem Weg zurück', () => {
 	assert.deepEqual(ziele(WF, 'Bestätigung anlegen', 0), ['Bestätigung befüllen']);
 	assert.deepEqual(ziele(WF, 'Bestätigung befüllen', 0), ['Bestätigung (Daten)']);
 	assert.deepEqual(ziele(WF, 'Bestätigung (Daten)', 0), ['Änderung (Daten)']);
-	assert.deepEqual(ziele(WF, 'Vorgang aktualisieren', 0), ['Je Angebot']);
+	assert.deepEqual(ziele(WF, 'Vorgang aktualisieren', 0), ['Angebot-Label wählen']);
+	assert.deepEqual(ziele(WF, 'Angebot-Label wählen', 0), ['Label setzen?']);
+	assert.deepEqual(ziele(WF, 'Label setzen?', 0), ['Angebot-Mail für Label suchen']);
+	assert.deepEqual(ziele(WF, 'Label setzen?', 1), ['Je Angebot']);
+	assert.deepEqual(ziele(WF, 'Angebot-Mail für Label suchen', 0), ['Label-Ziele']);
+	assert.deepEqual(ziele(WF, 'Label-Ziele', 0), ['Angebot-Label setzen']);
+	assert.deepEqual(ziele(WF, 'Angebot-Label setzen', 0), ['Je Angebot']);
 });
 test('Vorlage: Data Table hb_vorgaenge, immer mit kunde_id', () => {
 	for (const n of WF.nodes.filter((x) => x.type === 'n8n-nodes-base.dataTable')) {
@@ -195,7 +211,9 @@ test('KI-Auftrag bauen und KI-Antwort prüfen', async () => {
 	assert.equal(p.e.art, 'rueckfrage');
 	assert.match(p.e.html, /Guten Tag Max Kunde/);
 	assert.match(p.vorgang_id, /^V-[0-9a-f-]{36}$/);
-	assert.deepEqual((await lauf(WF, 'KI-Antwort prüfen', { input: [kiAntwort({ ...OK, ist_anfrage: false })], daten: { 'Kunde laden': KL, 'Je Mail': { mail: m } } }))[0], { anfrage: false });
+	assert.equal(p.weg, 'entwurf');
+	assert.deepEqual(p.labels, ['Anfrage – Rückfrage']);
+	assert.deepEqual((await lauf(WF, 'KI-Antwort prüfen', { input: [kiAntwort({ ...OK, ist_anfrage: false })], daten: { 'Kunde laden': KL, 'Je Mail': { mail: m } } }))[0], { anfrage: false, weg: 'nichts' });
 	const [r] = await lauf(WF, 'KI-Antwort prüfen', { input: [kiAntwort(OK)], daten: { 'Kunde laden': KL, 'Je Mail': { mail: m, vorher: { vorgang_id: 'V-alt' } } } });
 	assert.equal(r.vorgang_id, 'V-alt');
 	await assert.rejects(lauf(WF, 'KI-Antwort prüfen', { input: [{ statusCode: 401 }], daten: { 'Kunde laden': KL, 'Je Mail': { mail: m } } }), /401/);
@@ -203,7 +221,7 @@ test('KI-Auftrag bauen und KI-Antwort prüfen', async () => {
 test('Anfrage (Daten): Zeile mit Entwurf-ID; Entwurf nicht angelegt/befüllt → Fehler (nächster Lauf versucht erneut)', async () => {
 	const m = mail();
 	const k = a.kiErgebnis(kiAntwort(OK), CFG);
-	const p = { anfrage: true, ki: k, e: a.entwurf({ cfg: CFG, ki: k }), vorgang_id: 'V-1' };
+	const p = { anfrage: true, weg: 'entwurf', ki: k, e: a.entwurf({ cfg: CFG, ki: k }), vorgang_id: 'V-1' };
 	const d = { 'Kunde laden': KL, 'Je Mail': { mail: m, vorher: null }, 'KI-Antwort prüfen': p, 'Antwort-Entwurf anlegen': { statusCode: 201, body: { id: ENTWURF_ID } } };
 	const [z] = await lauf(WF, 'Anfrage (Daten)', { input: [{ statusCode: 200 }], daten: d });
 	assert.equal(z.entwurf_id, ENTWURF_ID);
@@ -384,4 +402,93 @@ test('Meldung bauen: Firmenname oben; Sheet nicht lesbar → Workflow-Name; entp
 	const [o] = await lauf(AL, 'Meldung bauen', { input: [{ error: 'kaputt' }], daten: { Einstellungen: ALE, 'Bei Fehler': FEHLER } });
 	assert.match(o.text, /^🏢 Handwerk-Agent – mueller-shk\n/);
 	assert.match(o.text, /Config-Sheet war nicht lesbar/);
+});
+
+// ================================================================ Labels
+const kiLauf = (inhalt, mailX = {}, extra = {}) => lauf(WF, 'KI-Antwort prüfen', { input: [inhalt], daten: { 'Kunde laden': KL, 'Je Mail': { mail: mail(mailX), vorher: null, ...extra } } });
+test('KI-Antwort prüfen: Labels je Fall (höchstens 2), eigene Labels der Mail bleiben', async () => {
+	const voll = { ...OK, angaben: OK.angaben.concat([{ name: 'Telefonnummer', wert: '0171 1234567' }, { name: 'Adresse', wert: 'Musterstr. 1' }]) };
+	const pflicht = CFG.regeln.pflichtangabe.map((x) => ({ name: x.name, wert: 'angegeben' }));
+	const [v] = await kiLauf(kiAntwort({ ...OK, angaben: pflicht }));
+	assert.equal(v.weg, 'entwurf');
+	assert.deepEqual(v.labels, ['Anfrage – vollständig']);
+	const [d] = await kiLauf(kiAntwort({ ...OK, angaben: pflicht, dringend: true }), { categories: ['Privat', 'Anfrage – Rückfrage'] });
+	assert.deepEqual(d.labels, ['Privat', 'Anfrage – vollständig', 'Dringend']);
+	const [r] = await kiLauf(kiAntwort({ ...OK, dringend: true }));
+	assert.deepEqual(r.labels, ['Anfrage – Rückfrage', 'Dringend']);
+	void voll;
+});
+test('KI-Antwort prüfen: fremdes Gewerk → nur Label, kein Entwurf; KI unsicher → „Bitte prüfen“', async () => {
+	const [f] = await kiLauf(kiAntwort({ ...OK, dringend: true, fremdes_gewerk: true, passendes_gewerk: 'Elektro' }));
+	assert.equal(f.weg, 'markieren');
+	assert.equal(f.e.art, 'fremdes_gewerk');
+	assert.equal(f.e.html, '');
+	assert.equal(f.e.passendes_gewerk, 'Elektro');
+	assert.deepEqual(f.labels, ['Fremdes Gewerk']);
+	const [u] = await kiLauf({ statusCode: 200, body: { choices: [{ message: { refusal: 'nein' } }] } });
+	assert.equal(u.weg, 'markieren');
+	assert.equal(u.e.art, 'pruefen');
+	assert.deepEqual(u.labels, ['Bitte prüfen']);
+});
+test('Anfrage markieren: PATCH mit den Labels aus „KI-Antwort prüfen“ auf die Kundenmail', () => {
+	const n = node(WF, 'Anfrage markieren').parameters;
+	assert.equal(n.method, 'PATCH');
+	assert.match(n.url, /messages\/\{\{ encodeURIComponent\(\$\('Je Mail'\)\.first\(\)\.json\.mail\.id\) \}\}$/);
+	assert.match(n.jsonBody, /categories: \$\('KI-Antwort prüfen'\)\.first\(\)\.json\.labels/);
+});
+const zeileLauf = (p, patch, extra = {}) => lauf(WF, 'Anfrage (Zeile)', { input: [patch], daten: { 'Kunde laden': KL, 'Je Mail': { mail: mail(), vorher: null }, 'KI-Antwort prüfen': p, ...extra } });
+test('Anfrage (Zeile): mit Entwurf aus „Anfrage (Daten)“; fremdes Gewerk/prüfen ohne Entwurf; Label-Fehler vermerkt', async () => {
+	const [z] = await zeileLauf({ weg: 'entwurf' }, { statusCode: 200 }, { 'Anfrage (Daten)': { vorgang_id: 'V-1', status: 'antwort', grund: '', erledigt_am: JETZT } });
+	assert.deepEqual(z, { vorgang_id: 'V-1', status: 'antwort', grund: '', erledigt_am: JETZT });
+	const k = a.kiErgebnis(kiAntwort({ ...OK, fremdes_gewerk: true, passendes_gewerk: 'Elektro' }), CFG);
+	const e = { ...a.entwurf({ cfg: CFG, ki: k }), passendes_gewerk: 'Elektro' };
+	const [f] = await zeileLauf({ weg: 'markieren', e, vorgang_id: 'V-2' }, { statusCode: 200 });
+	assert.equal(f.status, 'fremdes_gewerk');
+	assert.equal(f.entwurf_id, '');
+	assert.equal(f.grund, 'fremdes gewerk: Elektro');
+	assert.equal(f.erledigt_am, JETZT);
+	assert.ok(!('faellig_am' in f));
+	const [u] = await zeileLauf({ weg: 'markieren', e: { art: 'pruefen', fehlende_pflicht: [] }, vorgang_id: 'V-3' }, { statusCode: 403 });
+	assert.equal(u.status, 'pruefen');
+	assert.equal(u.grund, 'ki unsicher – bitte prüfen (label: HTTP 403)');
+});
+test('Angebot-Label: gesendete Mail per internetMessageId finden, „Angebot – offen“ setzen, eigene Labels behalten', async () => {
+	const g = { value: [{ id: 'G1', internetMessageId: '<s1@x>', categories: ['Kunde A'] }] };
+	const [o] = await lauf(WF, 'Angebot-Label', { daten: { 'Kunde laden': KL, 'Gesendete lesen': g, 'Je Mail': { message_id: '<s1@x>' } } });
+	assert.deepEqual(o, { id: 'G1', categories: ['Kunde A', 'Angebot – offen'] });
+	const [n] = await lauf(WF, 'Angebot-Label', { daten: { 'Kunde laden': KL, 'Gesendete lesen': g, 'Je Mail': { message_id: '<nicht@da>' } } });
+	assert.equal(n.id, '');
+});
+const wahl = (d, aend) => lauf(WF, 'Angebot-Label wählen', { daten: { 'Kunde laden': NF, Entscheiden: d, 'Änderung (Daten)': aend, 'Je Angebot': ZEILE } });
+test('Angebot-Label wählen: beantwortet / unzustellbar / nachgefasst; sonst kein Label', async () => {
+	assert.equal((await wahl({ weg: 'speichern', aenderung: {} }, { status: 'beantwortet' }))[0].label, 'angebot_beantwortet');
+	assert.equal((await wahl({ weg: 'speichern', aenderung: {} }, { status: 'beendet', grund: 'unzustellbar' }))[0].label, 'angebot_unzustellbar');
+	assert.equal((await wahl({ weg: 'nachfassen' }, { grund: 'nachgefasst', status: 'offen' }))[0].label, 'angebot_nachgefasst');
+	assert.equal((await wahl({ weg: 'nachfassen' }, { status: 'beendet', grund: 'angebots-mail nicht gefunden' }))[0].label, '');
+	assert.equal((await wahl({ weg: 'nichts' }, { geprueft_am: NF.jetzt }))[0].label, '');
+	assert.equal((await wahl({ weg: 'speichern', aenderung: {} }, { faellig_am: 'x', grund: 'selbst nachgefasst' }))[0].label, '');
+	assert.equal((await wahl({ weg: 'nichts' }, {}))[0].filter, "internetMessageId eq '<s1@mueller-shk.example>'");
+});
+test('Label-Ziele: Angebot ersetzt „offen“; beantwortet auch die Kundenantwort; ohne Ziel ein leeres Item', async () => {
+	const gefunden = { statusCode: 200, body: { value: [{ id: 'A1', categories: ['Angebot – offen', 'Wichtig'] }] } };
+	const z = await lauf(WF, 'Label-Ziele', { input: [gefunden], daten: { 'Kunde laden': NF, 'Angebot-Label wählen': { label: 'angebot_beantwortet' }, 'Bestätigung bauen': { antwort_id: 'R1', antwort_kategorien: [] } } });
+	assert.deepEqual(z, [{ id: 'A1', categories: ['Wichtig', 'Angebot – beantwortet'] }, { id: 'R1', categories: ['Angebot – beantwortet'] }]);
+	const n = await lauf(WF, 'Label-Ziele', { input: [gefunden], daten: { 'Kunde laden': NF, 'Angebot-Label wählen': { label: 'angebot_nachgefasst' } } });
+	assert.deepEqual(n, [{ id: 'A1', categories: ['Wichtig', 'Angebot – nachgefasst'] }]);
+	const l = await lauf(WF, 'Label-Ziele', { input: [leer], daten: { 'Kunde laden': NF, 'Angebot-Label wählen': { label: 'angebot_unzustellbar' } } });
+	assert.deepEqual(l, [{ id: '', categories: [] }]);
+});
+test('Fehlende Labels: nur die fehlenden anlegen; Liste nicht lesbar → nichts', async () => {
+	const da = { statusCode: 200, body: { value: [{ displayName: 'Dringend' }, { displayName: 'angebot – offen' }, { displayName: 'Privat' }] } };
+	const f = await lauf(WF, 'Fehlende Labels', { input: [da], daten: { 'Kunde laden': NF } });
+	assert.equal(f.length, 7);
+	assert.ok(!f.some((x) => x.displayName === 'Dringend' || x.displayName === 'Angebot – offen'));
+	assert.deepEqual(f.find((x) => x.displayName === 'Fremdes Gewerk'), { displayName: 'Fremdes Gewerk', color: 'preset12' });
+	assert.deepEqual(await lauf(WF, 'Fehlende Labels', { input: [{ statusCode: 403 }], daten: { 'Kunde laden': NF } }), []);
+	assert.equal(node(WF, 'Label anlegen').parameters.method, 'POST');
+	assert.match(node(WF, 'Labels lesen').parameters.url, /\/outlook\/masterCategories$/);
+});
+test('Bestätigung bauen: gibt die Kategorien der Kundenantwort weiter', async () => {
+	const [t] = await lauf(WF, 'Bestätigung bauen', { daten: { ...BST, 'Verlauf lesen': { statusCode: 200, body: { value: [{ ...KUNDEN_ANTWORT, categories: ['Privat'] }] } } } });
+	assert.deepEqual(t.antwort_kategorien, ['Privat']);
 });

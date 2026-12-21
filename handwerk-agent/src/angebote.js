@@ -219,7 +219,7 @@ function verlaufAuswerten({ messages, postfach, seit }) {
 /**
  * Die neueste echte Kundenantwort auf das Angebot (gleiche Regeln wie verlaufAuswerten: von außerhalb der Firma,
  * nach dem Angebot, kein Entwurf, keine Abwesenheitsnotiz, keine Unzustellbar-Meldung) – für den Bestätigungs-Entwurf.
- * @returns {{ id: string, adresse: string, name: string, zeit: string }|null} null, wenn keine Antwort mit Graph-ID da ist
+ * @returns {{ id: string, adresse: string, name: string, zeit: string, categories: string[] }|null} null, wenn keine Antwort mit Graph-ID da ist
  */
 function kundenAntwort({ messages, postfach, seit }) {
 	const eigen = domain(postfach);
@@ -233,9 +233,9 @@ function kundenAntwort({ messages, postfach, seit }) {
 		const von = adresse(m.from);
 		if (!von.includes('@') || domain(von) === eigen) continue;
 		if (istUnzustellbar(m) || istAutoAntwort(m)) continue;
-		if (!beste || t > beste.t) beste = { t, id: text(m.id).trim(), adresse: von, name: text(m.from && m.from.emailAddress && m.from.emailAddress.name).trim() };
+		if (!beste || t > beste.t) beste = { t, id: text(m.id).trim(), adresse: von, name: text(m.from && m.from.emailAddress && m.from.emailAddress.name).trim(), categories: Array.isArray(m.categories) ? m.categories.map(text) : [] };
 	}
-	return beste ? { id: beste.id, adresse: beste.adresse, name: beste.name, zeit: new Date(beste.t).toISOString() } : null;
+	return beste ? { id: beste.id, adresse: beste.adresse, name: beste.name, zeit: new Date(beste.t).toISOString(), categories: beste.categories } : null;
 }
 
 /**

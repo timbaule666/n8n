@@ -72,7 +72,7 @@ module.exports = function () {
 	wf.notiz('Notiz Zweck', [-160, -980], [
 		'## Handwerk-Agent (je Kunde eine Kopie)',
 		'**Zweck:** Anfragen & Angebote für Handwerk und Bau (SHK, Elektro, Dachdecker, Metallbau, Fensterbau, Trockenbau). Einstellungen und Regeln kommen bei **jedem Lauf** aus dem Google Sheet „Handwerk-Agent Config“ (eigener Abschnitt im Blatt Kunden + Regeln des Gewerks). Es wird **nie** gesendet – nur Entwürfe in Outlook. **Aktiv: nein** im Sheet → die Kopie beendet sich sofort.',
-		'**Alle 10 Minuten – Mails:** Posteingang seit dem letzten Lauf → Anfrage? (KI ohne Tools; Mailinhalt gilt als nicht vertrauenswürdig) → Angaben auslesen → gehört die Arbeit eindeutig zu einem anderen Gewerk: **Absage-Entwurf** mit Empfehlung (Ausnahmen als „Hinweis“ ins Sheet); fehlt eine Pflichtangabe: **Rückfrage-Entwurf** (Fragen aus dem Sheet, höchstens 3), sonst **Antwort-Entwurf**. Antwortet der Kunde auf die Rückfrage, wird die Anfrage neu ausgewertet. Gesendete Elemente → Angebot? (Wörter aus „Angebot erkennen“) → zum Nachfassen merken.',
+		'**Alle 10 Minuten – Mails:** Posteingang seit dem letzten Lauf → Anfrage? (KI ohne Tools; Mailinhalt gilt als nicht vertrauenswürdig) → Angaben auslesen → gehört die Arbeit eindeutig zu einem anderen Gewerk: **kein Entwurf**, nur Label (Ausnahmen als „Hinweis“ ins Sheet); fehlt eine Pflichtangabe: **Rückfrage-Entwurf** (Fragen aus dem Sheet, höchstens 3), sonst **Antwort-Entwurf**. Antwortet der Kunde auf die Rückfrage, wird die Anfrage neu ausgewertet. Gesendete Elemente → Angebot? (Wörter aus „Angebot erkennen“) → zum Nachfassen merken.',
 		'**Stündlich 6–19 Uhr – Nachfassen:** alle offenen Angebote → Antwort gekommen (Verlauf, Kopfzeile, Betreff, Empfänger)? → Antwort da: „beantwortet“ + **Bestätigungs-Entwurf** auf die Kundenantwort (auch vor der Frist) → erst nach der Frist ohne Antwort: **Nachfass-Entwurf** mit Nachfass-Satz aus dem Sheet. Unzustellbar → Vorgang beendet. Fristen in Werktagen (Feiertage, Bundesland, freie Tage) oder Kalendertagen.',
 		'**Neue Kopie (≈ 15 Min.):** 1) Abschnitt im Sheet anlegen. 2) Vorlage duplizieren, Name „Handwerk-Agent – <kunde_id>“, im Node „Einstellungen“ kunde_id eintragen. 3) Outlook-Credential in allen Graph-Nodes, OpenAI-Credential in „KI fragen“, Google-Sheets-Credential in „Config lesen“. 4) Settings → Error Workflow: „Handwerk-Agent – Fehleralarm“. 5) Testmail schicken, veröffentlichen.',
 		'**Fehler:** jeder Abbruch geht an den Fehler-Workflow → Telegram (erste Zeile = Firmenname). Die Tabelle hb_vorgaenge teilen sich alle Kopien (Spalte kunde_id).',
@@ -123,7 +123,7 @@ return [{ json: { aufgabe: e.aufgabe, cfg: k.cfg, jetzt: e.jetzt, seit, modell: 
 	const eingang = graph(wf, 'Posteingang lesen', [1120, -400], 'GET', `=${GRAPH}/users/${P}/mailFolders/inbox/messages`, {
 		query: {
 			$filter: `=receivedDateTime ge {{ ${K}.seit }}`,
-			$select: 'id,internetMessageId,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime,isDraft,body',
+			$select: 'id,internetMessageId,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime,isDraft,body,categories',
 			$orderby: 'receivedDateTime asc',
 			$top: '200',
 		},
@@ -133,7 +133,7 @@ return [{ json: { aufgabe: e.aufgabe, cfg: k.cfg, jetzt: e.jetzt, seit, modell: 
 	const gesendet = graph(wf, 'Gesendete lesen', [1340, -400], 'GET', `=${GRAPH}/users/${P}/mailFolders/sentitems/messages`, {
 		query: {
 			$filter: `=sentDateTime ge {{ ${K}.seit }}`,
-			$select: 'id,internetMessageId,conversationId,subject,toRecipients,ccRecipients,sentDateTime,isDraft,uniqueBody,hasAttachments',
+			$select: 'id,internetMessageId,conversationId,subject,toRecipients,ccRecipients,sentDateTime,isDraft,uniqueBody,hasAttachments,categories',
 			$expand: `attachments($select=name),singleValueExtendedProperties($filter=id eq '${PROP_HB}')`,
 			$top: '100',
 		},
@@ -173,6 +173,13 @@ return items.length ? items : [{ json: { typ: 'leer' } }];
 	const jeMail = wf.node('Je Mail', 'n8n-nodes-base.splitInBatches', [2000, -400], { batchSize: 1, options: {} });
 	const welcheMail = weiche(wf, 'Anfrage oder Angebot?', [2220, -320], 'typ', [['angebot'], ['mail', 'anfrage']], 'nichts');
 	const angebotMerken = wf.tabelle('Angebot merken', [2460, -560], 'insert', TABELLE);
+	const angebotLabel = wf.code('Angebot-Label', [2680, -560], ['labels'], `
+const m = ($('Gesendete lesen').first().json.value || []).find((x) => (x.internetMessageId || x.id) === $('Je Mail').first().json.message_id) || {};
+return [{ json: { id: String(m.id || ''), categories: labels.kategorien(${S}, m.categories, ['angebot_offen']) } }];
+`);
+	const angebotMarkieren = graph(wf, 'Angebot markieren', [2900, -560], 'PATCH',
+		`=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.id || 'angebot-nicht-gefunden') }}`,
+		{ body: '={{ JSON.stringify({ categories: $json.categories }) }}', node: { retryOnFail: false } }, VOLL);
 	const merken = wf.code('Zeitpunkt merken', [2220, -620], ['agent'], `
 // Erst wenn alle Mails dieses Laufs bearbeitet sind: der nächste Lauf sieht ab dem Start dieses Laufs.
 // (Bricht der Lauf vorher ab, versucht es der nächste Lauf mit denselben Mails noch einmal.)
@@ -196,19 +203,25 @@ return [{ json: { body: agent.kiAuftrag({ cfg: e.cfg, mail: a.mail, vorher: a.vo
 		jsonBody: '={{ JSON.stringify($json.body) }}',
 		options: { ...VOLL, timeout: 60000 },
 	}, Workflow.retry());
-	const kiPruefen = wf.code('KI-Antwort prüfen', [2900, -300], ['agent'], `
+	const kiPruefen = wf.code('KI-Antwort prüfen', [2900, -300], ['agent', 'labels'], `
 const e = ${K};
 const a = $('Je Mail').first().json;
 const k = agent.kiErgebnis($input.first().json, e.cfg);
-if (!k.ist_anfrage) return [{ json: { anfrage: false } }];
-const d = agent.entwurf({ cfg: e.cfg, ki: k, absender_name: a.mail.from && a.mail.from.emailAddress && a.mail.from.emailAddress.name });
 const vorgang_id = a.vorher ? String(a.vorher.vorgang_id) : 'V-' + require('crypto').randomUUID();
-return [{ json: { anfrage: true, ki: k, e: d, vorgang_id } }];
+const kategorien = (schluessel) => labels.kategorien(e.cfg, a.mail.categories, schluessel);
+// KI unsicher (verweigert): kein Entwurf, Label „Bitte prüfen“.
+if (!k.ist_anfrage && k.unsicher) {
+	const d = { art: agent.ANFRAGE_STATUS.PRUEFEN, fragen: [], fehlende_pflicht: [], fehlende_optional: [] };
+	return [{ json: { anfrage: false, weg: 'markieren', ki: k, e: d, vorgang_id, labels: kategorien(labels.anfrage({ pruefen: true })) } }];
+}
+if (!k.ist_anfrage) return [{ json: { anfrage: false, weg: 'nichts' } }];
+const d = agent.entwurf({ cfg: e.cfg, ki: k, absender_name: a.mail.from && a.mail.from.emailAddress && a.mail.from.emailAddress.name });
+// Fremdes Gewerk: kein Entwurf, nur Label. Sonst Entwurf (Rückfrage/Antwort) + Label, ggf. mit „Dringend“ (höchstens 2 Labels).
+const weg = d.art === agent.ANFRAGE_STATUS.FREMD ? 'markieren' : 'entwurf';
+if (weg === 'markieren') d.passendes_gewerk = k.passendes_gewerk;
+return [{ json: { anfrage: true, weg, ki: k, e: d, vorgang_id, labels: kategorien(labels.anfrage({ art: d.art, dringend: k.dringend })) } }];
 `);
-	const istAnfrage = wf.node('Anfrage?', 'n8n-nodes-base.if', [3120, -300], {
-		conditions: bedingungen([bedingung('={{ $json.anfrage }}', { type: 'boolean', operation: 'true', singleValue: true })]),
-		options: { looseTypeValidation: true },
-	});
+	const istAnfrage = weiche(wf, 'Anfrage?', [3120, -300], 'weg', [['entwurf'], ['markieren']], 'nichts');
 	const antwortAnlegen = graph(wf, 'Antwort-Entwurf anlegen', [3340, -380], 'POST',
 		`=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($('Je Mail').first().json.mail.id) }}/createReply`,
 		{ body: '={}', node: { retryOnFail: false } }, VOLL);
@@ -230,7 +243,24 @@ const z = agent.anfrageZeile({ cfg: e.cfg, mail: a.mail, vorher: a.vorher, e: p.
 for (const k of Object.keys(z)) if (z[k] === '' && ['faellig_am', 'erledigt_am', 'loeschen_ab'].includes(k)) delete z[k];
 return [{ json: z }];
 `);
-	const anfrageSpeichern = wf.tabelle('Anfrage speichern', [4000, -380], 'upsert', TABELLE, {
+	const mailMarkieren = graph(wf, 'Anfrage markieren', [4000, -300], 'PATCH',
+		`=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($('Je Mail').first().json.mail.id) }}`,
+		{ body: "={{ JSON.stringify({ categories: $('KI-Antwort prüfen').first().json.labels }) }}", node: { retryOnFail: false } }, VOLL);
+	const anfrageZeile = wf.code('Anfrage (Zeile)', [4220, -300], ['agent'], `
+const e = ${K};
+const a = $('Je Mail').first().json;
+const p = $('KI-Antwort prüfen').first().json;
+const m = $input.first().json || {};
+// Mit Entwurf: Zeile aus „Anfrage (Daten)“; nur Label (fremdes Gewerk / bitte prüfen): Zeile ohne Entwurf.
+const z = p.weg === 'entwurf'
+	? { ...$('Anfrage (Daten)').first().json }
+	: agent.anfrageZeile({ cfg: e.cfg, mail: a.mail, vorher: a.vorher, e: p.e, entwurf_id: '', jetzt: e.jetzt, vorgang_id: p.vorgang_id });
+for (const k of Object.keys(z)) if (z[k] === '' && ['faellig_am', 'erledigt_am', 'loeschen_ab'].includes(k)) delete z[k];
+// Label nicht gesetzt: kein Abbruch (der Entwurf ist schon da), aber im Vorgang vermerkt.
+if (Number(m.statusCode) !== 200) z.grund = (String(z.grund || '') + ' (label: HTTP ' + (Number(m.statusCode) || 'keine Antwort') + ')').trim().slice(0, 200);
+return [{ json: z }];
+`);
+	const anfrageSpeichern = wf.tabelle('Anfrage speichern', [4440, -300], 'upsert', TABELLE, {
 		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['typ', 'eq', 'anfrage'], ['conversation_id', 'eq', "={{ $json.conversation_id || '__kein_verlauf__' }}"]],
 	});
 
@@ -270,19 +300,19 @@ return [{ json: { filter_verlauf: "conversationId eq '" + q(z.conversation_id) +
 `);
 	const lesenOpt = { retryOnFail: false, executeOnce: true };
 	const verlauf = graph(wf, 'Verlauf lesen', [2220, 380], 'GET', `=${GRAPH}/users/${P}/messages`, {
-		query: { $filter: '={{ $json.filter_verlauf }}', $select: 'id,from,receivedDateTime,sentDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '100' },
+		query: { $filter: '={{ $json.filter_verlauf }}', $select: 'id,from,receivedDateTime,sentDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients,categories', $top: '100' },
 		node: lesenOpt,
 	}, VOLL);
 	const kopfzeile = graph(wf, 'Antworten per Kopfzeile lesen', [2440, 380], 'GET', `=${GRAPH}/users/${P}/messages`, {
-		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_kopfzeile }}", $select: 'id,from,receivedDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '50' },
+		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_kopfzeile }}", $select: 'id,from,receivedDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients,categories', $top: '50' },
 		node: lesenOpt,
 	}, VOLL);
 	const betreffSuche = graph(wf, 'Betreff-Suche lesen', [2660, 380], 'GET', `=${GRAPH}/users/${P}/messages`, {
-		query: { $search: "={{ $('Antwortsuche vorbereiten').first().json.suche_betreff || '\"subject:keinsuchbegriffvorhanden\"' }}", $select: 'id,from,receivedDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients', $top: '50' },
+		query: { $search: "={{ $('Antwortsuche vorbereiten').first().json.suche_betreff || '\"subject:keinsuchbegriffvorhanden\"' }}", $select: 'id,from,receivedDateTime,isDraft,subject,bodyPreview,toRecipients,ccRecipients,categories', $top: '50' },
 		node: lesenOpt,
 	}, VOLL);
 	const antworten = graph(wf, 'Empfänger-Antworten lesen', [2880, 380], 'GET', `=${GRAPH}/users/${P}/messages`, {
-		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_absender }}", $select: 'id,from,receivedDateTime,isDraft,subject,bodyPreview', $top: '50' },
+		query: { $filter: "={{ $('Antwortsuche vorbereiten').first().json.filter_absender }}", $select: 'id,from,receivedDateTime,isDraft,subject,bodyPreview,categories', $top: '50' },
 		node: lesenOpt,
 	}, VOLL);
 	const entscheiden = wf.code('Entscheiden', [3100, 380], ['angebote', 'fristen', 'ipsAngebot', 'ipsVerlauf'], `
@@ -330,7 +360,7 @@ const cc = liste(e.cc);
 return [{ json: { html: t.html, an: an.length ? an : cc, cc: an.length ? cc : [], filter: "internetMessageId eq '" + String(z.message_id).replace(/'/g, "''") + "'" } }];
 `);
 	const mailSuchen = graph(wf, 'Angebot-Mail suchen', [3760, 480], 'GET', `=${GRAPH}/users/${P}/messages`, {
-		query: { $filter: '={{ $json.filter }}', $select: 'id,subject', $top: '2' },
+		query: { $filter: '={{ $json.filter }}', $select: 'id,subject,categories', $top: '2' },
 		node: { retryOnFail: false },
 	}, VOLL);
 	const nfAnlegen = graph(wf, 'Nachfass-Entwurf anlegen', [3980, 480], 'POST',
@@ -374,7 +404,7 @@ const k = angebote.kundenAntwort({ messages, postfach: c.postfach, seit: z.gesen
 // Anrede: der Name, an den das Angebot ging (der Anzeigename der Antwort ist oft nicht der Kunde selbst).
 const erster = e.an.find((r) => r.adresse === k.adresse) || e.an[0] || e.cc[0] || {};
 const t = angebote.bestaetigungText({ config: c, name: erster.name || k.name || '', gesendet_am: z.gesendet_am, zone: c.zeitzone, entwurf });
-return [{ json: { html: t.html, antwort_id: String(k.id || '') } }];
+return [{ json: { html: t.html, antwort_id: String(k.id || ''), antwort_kategorien: k.categories || [] } }];
 `);
 	const bstAnlegen = graph(wf, 'Bestätigung anlegen', [3760, 680], 'POST',
 		`=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.antwort_id || 'antwort-fehlt') }}/createReply`,
@@ -410,6 +440,51 @@ return [{ json: { geprueft_am } }];
 	const aktualisieren = wf.tabelle('Vorgang aktualisieren', [4860, 300], 'update', TABELLE, {
 		bedingungen: [['id', 'eq', "={{ $('Je Angebot').first().json.id }}"], ['kunde_id', 'eq', `={{ ${S}.kunde_id }}`]],
 	});
+	// ---------------------------------------------------------------- Label des Angebots (beantwortet / nachgefasst / unzustellbar)
+	const labelWahl = wf.code('Angebot-Label wählen', [5080, 300], ['labels'], `
+const d = $('Entscheiden').first().json;
+const a = $('Änderung (Daten)').first().json;
+const label = labels.angebot({ status: a.status, grund: a.grund, nachgefasst: d.weg === 'nachfassen' && a.grund === 'nachgefasst' });
+return [{ json: { label, filter: "internetMessageId eq '" + String($('Je Angebot').first().json.message_id).replace(/'/g, "''") + "'" } }];
+`);
+	const labelNoetig = wf.node('Label setzen?', 'n8n-nodes-base.if', [5300, 300], {
+		conditions: bedingungen([bedingung('={{ $json.label }}', { type: 'string', operation: 'notEmpty', singleValue: true })]),
+		options: {},
+	});
+	const labelSuchen = graph(wf, 'Angebot-Mail für Label suchen', [5520, 220], 'GET', `=${GRAPH}/users/${P}/messages`, {
+		query: { $filter: '={{ $json.filter }}', $select: 'id,categories', $top: '1' },
+		node: { retryOnFail: false },
+	}, VOLL);
+	const labelZiele = wf.code('Label-Ziele', [5740, 220], ['labels'], `
+const c = ${S};
+const label = $('Angebot-Label wählen').first().json.label;
+const r = $input.first().json || {};
+const m = (Number(r.statusCode) === 200 && r.body && Array.isArray(r.body.value) && r.body.value[0]) || null;
+const ziele = [];
+if (m) ziele.push({ id: m.id, categories: labels.kategorien(c, m.categories, [label]) });
+// Beantwortet: auch die Kundenantwort bekommt das Label.
+if (label === 'angebot_beantwortet') {
+	let b = {};
+	try { b = $('Bestätigung bauen').first().json || {}; } catch (x) { b = {}; }
+	if (b.antwort_id) ziele.push({ id: b.antwort_id, categories: labels.kategorien(c, b.antwort_kategorien, [label]) });
+}
+// Mindestens ein Item, damit die Schleife weiterläuft (ohne Ziel: Aufruf ins Leere, ohne Wirkung).
+return (ziele.length ? ziele : [{ id: '', categories: [] }]).map((json) => ({ json }));
+`);
+	const labelSetzen = graph(wf, 'Angebot-Label setzen', [5960, 220], 'PATCH',
+		`=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.id || 'keine-mail') }}`,
+		{ body: '={{ JSON.stringify({ categories: $json.categories }) }}', node: { retryOnFail: false } }, VOLL);
+
+	// ---------------------------------------------------------------- Labels im Postfach anlegen (stündlich, falls sie fehlen)
+	const labelsLesen = graph(wf, 'Labels lesen', [1120, 560], 'GET', `=${GRAPH}/users/${P}/outlook/masterCategories`, { node: { retryOnFail: false, executeOnce: true } }, VOLL);
+	const labelsFehlend = wf.code('Fehlende Labels', [1340, 560], ['labels'], `
+const r = $input.first().json || {};
+// Nicht lesbar (z. B. fehlendes Recht): nichts anlegen; Labels werden trotzdem gesetzt (dann ohne Farbe).
+if (Number(r.statusCode) !== 200 || !r.body || !Array.isArray(r.body.value)) return [];
+return labels.fehlende(${S}, r.body.value).map((json) => ({ json }));
+`);
+	const labelAnlegen = graph(wf, 'Label anlegen', [1560, 560], 'POST', `=${GRAPH}/users/${P}/outlook/masterCategories`,
+		{ body: '={{ JSON.stringify({ displayName: $json.displayName, color: $json.color }) }}', node: { retryOnFail: false } }, VOLL);
 
 	// ---------------------------------------------------------------- Verbindungen
 	wf.kette(takt, einstellungen);
@@ -417,6 +492,8 @@ return [{ json: { geprueft_am } }];
 	wf.kette(einstellungen, config, kunde, aufgabe);
 	wf.verbinde(aufgabe, eingang, 0);
 	wf.verbinde(aufgabe, loeschen, 1);
+	wf.verbinde(aufgabe, labelsLesen, 1);
+	wf.kette(labelsLesen, labelsFehlend, labelAnlegen);
 
 	wf.kette(eingang, gesendet, vorgaenge, einordnen, jeMail);
 	wf.verbinde(jeMail, merken, 0);
@@ -424,11 +501,12 @@ return [{ json: { geprueft_am } }];
 	wf.verbinde(welcheMail, angebotMerken, 0);
 	wf.verbinde(welcheMail, auftrag, 1);
 	wf.verbinde(welcheMail, jeMail, 2);
-	wf.kette(angebotMerken, jeMail);
+	wf.kette(angebotMerken, angebotLabel, angebotMarkieren, jeMail);
 	wf.kette(auftrag, ki, kiPruefen, istAnfrage);
 	wf.verbinde(istAnfrage, antwortAnlegen, 0);
-	wf.verbinde(istAnfrage, jeMail, 1);
-	wf.kette(antwortAnlegen, entwurfBefuellen, anfrageDaten, anfrageSpeichern, jeMail);
+	wf.verbinde(istAnfrage, mailMarkieren, 1);
+	wf.verbinde(istAnfrage, jeMail, 2);
+	wf.kette(antwortAnlegen, entwurfBefuellen, anfrageDaten, mailMarkieren, anfrageZeile, anfrageSpeichern, jeMail);
 
 	wf.kette(loeschen, faellig, aufteilen, jeAngebot);
 	wf.verbinde(jeAngebot, vorbereiten, 1);
@@ -439,7 +517,10 @@ return [{ json: { geprueft_am } }];
 	wf.verbinde(antwortWeiche, aenderung, 3);
 	wf.kette(textBauen, mailSuchen, nfAnlegen, nfBefuellen, nfDaten, aenderung);
 	wf.kette(bstText, bstAnlegen, bstBefuellen, bstDaten, aenderung);
-	wf.kette(aenderung, aktualisieren, jeAngebot);
+	wf.kette(aenderung, aktualisieren, labelWahl, labelNoetig);
+	wf.verbinde(labelNoetig, labelSuchen, 0);
+	wf.verbinde(labelNoetig, jeAngebot, 1);
+	wf.kette(labelSuchen, labelZiele, labelSetzen, jeAngebot);
 	return wf;
 };
 

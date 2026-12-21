@@ -164,7 +164,7 @@ test('kundenAntwort: neueste echte Antwort von außen mit ID; Kollegen, Abwesenh
 		{ id: 'alt', from: v('kunde@firma.example'), receivedDateTime: '2026-12-13T12:00:00Z', subject: 'Anfrage' },
 		{ from: v('kunde@firma.example'), receivedDateTime: '2026-12-18T12:00:00Z', subject: 'AW: ohne id' },
 	];
-	assert.deepEqual(a.kundenAntwort({ messages: ms, postfach: P, seit: S }), { id: 'a2', adresse: 'kunde@firma.example', name: 'Erika', zeit: '2026-12-16T09:00:00.000Z' });
+	assert.deepEqual(a.kundenAntwort({ messages: ms, postfach: P, seit: S }), { id: 'a2', adresse: 'kunde@firma.example', name: 'Erika', zeit: '2026-12-16T09:00:00.000Z', categories: [] });
 	assert.equal(a.kundenAntwort({ messages: ms.slice(2), postfach: P, seit: S }), null);
 	assert.equal(a.kundenAntwort({ messages: null, postfach: P, seit: S }), null);
 	assert.equal(a.kundenAntwort({ messages: ms, postfach: P, seit: 'kaputt' }), null);

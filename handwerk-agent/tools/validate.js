@@ -52,9 +52,9 @@ function pruefeWorkflow(json) {
 			if (p.authentication !== 'predefinedCredentialType' || !p.nodeCredentialType) fehler.push(`${n.name}: HTTP-Aufruf ohne vordefiniertes Credential`);
 			if (/[?&](api[_-]?key|token|access_token)=/i.test(String(p.url))) fehler.push(`${n.name}: Secret in der URL`);
 			if (p.sendHeaders && ((p.headerParameters && p.headerParameters.parameters) || [{}]).some((h) => String(h.name || '').toLowerCase() !== 'prefer')) fehler.push(`${n.name}: eigene Header (Secrets nur über Credentials)`);
-			// Diese Stufe: kein Senden, kein Teams, keine Kategorien.
+			// Kein Senden, kein Teams (Outlook-Labels/Kategorien sind seit Stufe 2 erlaubt).
 			if (/\/(send|sendMail)\b/.test(String(p.url))) fehler.push(`${n.name}: sendet Mails (nur Entwürfe erlaubt)`);
-			if (/\/teams\/|masterCategories|categories/.test(JSON.stringify(p))) fehler.push(`${n.name}: Teams/Outlook-Kategorien gehören in eine spätere Stufe`);
+			if (/\/teams\//.test(JSON.stringify(p))) fehler.push(`${n.name}: Teams gehört in eine spätere Stufe`);
 		}
 		if (n.type === 'n8n-nodes-base.webhook') fehler.push(`${n.name}: öffentlicher Webhook nicht vorgesehen`);
 	}

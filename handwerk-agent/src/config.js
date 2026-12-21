@@ -49,6 +49,16 @@ const KUNDEN_FELDER = Object.freeze([
 	['signatur', ['Signatur'], 'text', 'Mit freundlichen Grüßen'],
 	['wochenbericht', ['Wochenbericht'], 'janein', true],
 	['aufbewahrung_tage', ['Aufbewahrung Tage', 'Aufbewahrung'], 'zahl', 30],
+	// Outlook-Labels (leer = Vorgabe aus src/labels.js)
+	['label_anfrage_rueckfrage', ['Label Anfrage Rückfrage'], 'text', ''],
+	['label_anfrage_vollstaendig', ['Label Anfrage vollständig'], 'text', ''],
+	['label_fremdes_gewerk', ['Label fremdes Gewerk'], 'text', ''],
+	['label_dringend', ['Label dringend'], 'text', ''],
+	['label_pruefen', ['Label bitte prüfen'], 'text', ''],
+	['label_angebot_offen', ['Label Angebot offen'], 'text', ''],
+	['label_angebot_beantwortet', ['Label Angebot beantwortet'], 'text', ''],
+	['label_angebot_nachgefasst', ['Label Angebot nachgefasst'], 'text', ''],
+	['label_angebot_unzustellbar', ['Label Angebot unzustellbar'], 'text', ''],
 ]);
 
 const BUNDESLAENDER = Object.freeze(['BW', 'BY', 'BE', 'BB', 'HB', 'HH', 'HE', 'MV', 'NI', 'NW', 'RP', 'SL', 'SN', 'ST', 'SH', 'TH']);
@@ -225,6 +235,7 @@ function wert(art, roh, gewerkeIds) {
 
 /** Prüfung der Pflichtformate (Postfach, Teams, Telegram, Zahlenbereiche). */
 function feldPruefen(k, w) {
+	if (k.startsWith('label_')) return w.length <= 60 && !/[,;]/.test(w);
 	switch (k) {
 		case 'postfach': return /^[^@<>\s]+@[^@<>\s]+\.[A-Za-z]{2,}$/.test(w);
 		case 'teams_team_id': return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(w);
