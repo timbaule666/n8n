@@ -237,14 +237,21 @@ return [{ json: z }];
 	const loeschen = wf.tabelle('Alte Vorgänge löschen', [1120, 300], 'deleteRows', TABELLE, {
 		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['loeschen_ab', 'lt', `={{ ${K}.jetzt }}`]],
 	}, { alwaysOutputData: true, executeOnce: true, onError: 'continueRegularOutput' });
-	const faellig = wf.tabelle('Fällige Angebote lesen', [1340, 300], 'get', TABELLE, {
-		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['typ', 'eq', 'angebot'], ['status', 'eq', 'offen'], ['faellig_am', 'lte', `={{ ${K}.jetzt }}`]],
+	// Alle offenen Angebote: eine Kundenantwort wird schon vor der Frist erkannt (beantwortet), nachgefasst wird erst nach der Frist.
+	const faellig = wf.tabelle('Offene Angebote lesen', [1340, 300], 'get', TABELLE, {
+		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['typ', 'eq', 'angebot'], ['status', 'eq', 'offen']],
 		alle: true,
 	}, { alwaysOutputData: true, executeOnce: true });
-	const aufteilen = wf.code('Fällige aufteilen', [1560, 300], [], `
-// Höchstens 20 je Lauf, der Rest kommt im nächsten Lauf.
+	const aufteilen = wf.code('Offene aufteilen', [1560, 300], [], `
+// Höchstens 30 je Lauf: zuerst die fälligen (älteste Frist zuerst), dann die am längsten nicht geprüften.
+const jetzt = new Date(${K}.jetzt).getTime();
+const faellig = (z) => z.faellig_am && new Date(z.faellig_am).getTime() <= jetzt;
 return $input.all().map((i) => i.json).filter((z) => z && z.id !== undefined && z.vorgang_id && z.status === 'offen')
-	.sort((a, b) => String(a.faellig_am).localeCompare(String(b.faellig_am))).slice(0, 20)
+	.sort((a, b) => {
+		if (faellig(a) !== faellig(b)) return faellig(a) ? -1 : 1;
+		if (faellig(a)) return String(a.faellig_am).localeCompare(String(b.faellig_am));
+		return String(a.geprueft_am || '').localeCompare(String(b.geprueft_am || ''));
+	}).slice(0, 30)
 	.map((z) => ({ json: z }));
 `);
 	const jeAngebot = wf.node('Je Angebot', 'n8n-nodes-base.splitInBatches', [1780, 300], { batchSize: 1, options: {} });
@@ -352,10 +359,13 @@ if (n.faellig_am) n.faellig_am = ipsAngebot.faellig(jetzt, tage, c, { faelligAm:
 return [{ json: { ...n, grund: 'nachgefasst' } }];
 `);
 	const aenderung = wf.code('Änderung (Daten)', [4640, 300], [], `
-// Änderung aus dem Zweig, der in dieser Runde gelaufen ist (beantwortet / selbst nachgefasst / unzustellbar / nachgefasst).
+// Änderung aus dem Zweig, der in dieser Runde gelaufen ist (beantwortet / selbst nachgefasst / unzustellbar / nachgefasst /
+// noch nicht fällig). Immer mit Prüfzeitpunkt: die am längsten nicht geprüften offenen Angebote kommen im nächsten Lauf zuerst dran.
 const d = $('Entscheiden').first().json;
-if (d.weg === 'nachfassen') return [{ json: $('Nachfassen (Daten)').first().json }];
-return [{ json: d.aenderung }];
+const geprueft_am = new Date(${K}.jetzt).toISOString();
+if (d.weg === 'nachfassen') return [{ json: { ...$('Nachfassen (Daten)').first().json, geprueft_am } }];
+if (d.weg === 'speichern') return [{ json: { ...d.aenderung, geprueft_am } }];
+return [{ json: { geprueft_am } }];
 `);
 	const aktualisieren = wf.tabelle('Vorgang aktualisieren', [4860, 300], 'update', TABELLE, {
 		bedingungen: [['id', 'eq', "={{ $('Je Angebot').first().json.id }}"], ['kunde_id', 'eq', `={{ ${S}.kunde_id }}`]],
@@ -385,7 +395,7 @@ return [{ json: d.aenderung }];
 	wf.kette(vorbereiten, verlauf, kopfzeile, betreffSuche, antworten, entscheiden, antwortWeiche);
 	wf.verbinde(antwortWeiche, aenderung, 0);
 	wf.verbinde(antwortWeiche, textBauen, 1);
-	wf.verbinde(antwortWeiche, jeAngebot, 2);
+	wf.verbinde(antwortWeiche, aenderung, 2);
 	wf.kette(textBauen, mailSuchen, nfAnlegen, nfBefuellen, nfDaten, aenderung);
 	wf.kette(aenderung, aktualisieren, jeAngebot);
 	return wf;

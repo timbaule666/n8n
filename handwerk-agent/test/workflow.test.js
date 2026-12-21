@@ -95,7 +95,7 @@ test('Vorlage: Nachfass-Schleife kehrt auf jedem Weg zurück', () => {
 	assert.deepEqual(ziele(WF, 'Je Angebot', 1), ['Antwortsuche vorbereiten']);
 	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 0), ['Änderung (Daten)']);
 	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 1), ['Nachfass-Text bauen']);
-	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 2), ['Je Angebot']);
+	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 2), ['Änderung (Daten)']);
 	assert.deepEqual(ziele(WF, 'Nachfassen (Daten)', 0), ['Änderung (Daten)']);
 	assert.deepEqual(ziele(WF, 'Vorgang aktualisieren', 0), ['Je Angebot']);
 });
@@ -230,6 +230,19 @@ test('Entscheiden: Antwort von extern → speichern (beantwortet)', async () => 
 	assert.equal(d.aenderung.status, 'beantwortet');
 	assert.match(d.aenderung.grund, /^antwort über verlauf/);
 });
+test('Entscheiden: Antwort vor der Frist → sofort beantwortet (kein Warten bis zum Nachfass-Tag)', async () => {
+	const frueh = { ...ZEILE, faellig_am: '2026-12-22T10:00:00.000Z' };
+	const [d] = await entscheide({ statusCode: 200, body: { value: [{ from: von('kunde@firma.example'), receivedDateTime: '2026-12-15T09:00:00Z', subject: 'AW: Ihr Angebot', bodyPreview: 'passt so' }] } }, { zeile: frueh });
+	assert.equal(d.weg, 'speichern');
+	assert.equal(d.aenderung.status, 'beantwortet');
+});
+test('Entscheiden: vor der Frist ohne Antwort → kein Nachfassen', async () => {
+	const frueh = { ...ZEILE, faellig_am: '2026-12-22T10:00:00.000Z' };
+	assert.deepEqual((await entscheide(leer, { zeile: frueh }))[0], { weg: 'nichts', grund: 'nicht_faellig' });
+	// Nur Abwesenheitsnotiz vor der Frist: zählt nicht als Antwort.
+	const auto = { statusCode: 200, body: { value: [{ from: von('kunde@firma.example'), receivedDateTime: '2026-12-14T10:02:00Z', subject: 'Automatische Antwort: Ihr Angebot', bodyPreview: 'Ich bin im Urlaub' }] } };
+	assert.deepEqual((await entscheide(auto, { zeile: frueh }))[0], { weg: 'nichts', grund: 'nicht_faellig' });
+});
 test('Entscheiden: Unzustellbar → speichern (beendet); Verlauf nicht lesbar → nichts', async () => {
 	const [u] = await entscheide({ statusCode: 200, body: { value: [{ from: von('MAILER-DAEMON@mx.example'), receivedDateTime: '2026-12-14T10:05:00Z', subject: 'Unzustellbar: Ihr Angebot', bodyPreview: 'Delivery failed' }] } });
 	assert.equal(u.weg, 'speichern');
@@ -258,16 +271,28 @@ test('Nachfassen (Daten): Entwurf angelegt → nachgefasst; Angebots-Mail weg �
 	await assert.rejects(nfDaten({ statusCode: 401 }, {}, {}), /Angebots-Mail suchen fehlgeschlagen \(HTTP 401\)/);
 	await assert.rejects(nfDaten(gefunden, { statusCode: 500 }, {}), /Nachfass-Entwurf anlegen fehlgeschlagen \(HTTP 500\)/);
 });
-test('Änderung (Daten): je nach Weg dieser Runde', async () => {
-	assert.deepEqual((await lauf(WF, 'Änderung (Daten)', { daten: { Entscheiden: { weg: 'speichern', aenderung: { status: 'beantwortet' } } } }))[0], { status: 'beantwortet' });
-	assert.deepEqual((await lauf(WF, 'Änderung (Daten)', { daten: { Entscheiden: { weg: 'nachfassen', nr: 1 }, 'Nachfassen (Daten)': { grund: 'nachgefasst' } } }))[0], { grund: 'nachgefasst' });
+test('Änderung (Daten): je nach Weg dieser Runde, immer mit Prüfzeitpunkt', async () => {
+	const d = (x) => ({ 'Kunde laden': NF, ...x });
+	assert.deepEqual((await lauf(WF, 'Änderung (Daten)', { daten: d({ Entscheiden: { weg: 'speichern', aenderung: { status: 'beantwortet' } } }) }))[0], { status: 'beantwortet', geprueft_am: NF.jetzt });
+	assert.deepEqual((await lauf(WF, 'Änderung (Daten)', { daten: d({ Entscheiden: { weg: 'nachfassen', nr: 1 }, 'Nachfassen (Daten)': { grund: 'nachgefasst' } }) }))[0], { grund: 'nachgefasst', geprueft_am: NF.jetzt });
+	assert.deepEqual((await lauf(WF, 'Änderung (Daten)', { daten: d({ Entscheiden: { weg: 'nichts', grund: 'nicht_faellig' } }) }))[0], { geprueft_am: NF.jetzt });
 });
-test('Fällige aufteilen: nur offene, sortiert, höchstens 20', async () => {
-	const zeilen = [...Array(25)].map((_, i) => ({ ...ZEILE, id: i, faellig_am: `2026-12-${String(10 + (i % 7)).padStart(2, '0')}T00:00:00Z` }));
-	const o = await lauf(WF, 'Fällige aufteilen', { input: [...zeilen, { ...ZEILE, id: 99, status: 'beantwortet' }, {}] });
-	assert.equal(o.length, 20);
-	assert.ok(o.every((z, i) => i === 0 || o[i - 1].faellig_am <= z.faellig_am));
+test('Antwort gekommen?: auch „nichts“ (noch nicht fällig) führt zum Speichern des Prüfzeitpunkts', () => {
+	assert.deepEqual(ziele(WF, 'Antwort gekommen?', 2), ['Änderung (Daten)']);
+});
+test('Offene aufteilen: nur offene, fällige zuerst (älteste Frist), dann am längsten nicht geprüfte, höchstens 30', async () => {
+	const faellig = [...Array(5)].map((_, i) => ({ ...ZEILE, id: i, faellig_am: `2026-12-1${5 - i}T00:00:00Z` }));
+	const spaeter = [...Array(30)].map((_, i) => ({ ...ZEILE, id: 100 + i, faellig_am: '2026-12-22T00:00:00Z', geprueft_am: i < 3 ? '' : `2026-12-17T${String(i % 10).padStart(2, '0')}:00:00Z` }));
+	const o = await lauf(WF, 'Offene aufteilen', { input: [...spaeter, ...faellig, { ...ZEILE, id: 99, status: 'beantwortet' }, {}], daten: { 'Kunde laden': NF } });
+	assert.equal(o.length, 30);
+	assert.deepEqual(o.slice(0, 5).map((z) => z.id), [4, 3, 2, 1, 0]);
+	assert.deepEqual(o.slice(5, 8).map((z) => z.id).sort(), [100, 101, 102]);
+	assert.ok(o.slice(8).every((z, i, l) => i === 0 || l[i - 1].geprueft_am <= z.geprueft_am));
 	assert.ok(!o.some((z) => z.id === 99));
+});
+test('Offene Angebote lesen: alle offenen, nicht nur fällige', () => {
+	const b = node(WF, 'Offene Angebote lesen').parameters.filters.conditions.map((x) => x.keyName);
+	assert.deepEqual(b, ['kunde_id', 'typ', 'status']);
 });
 
 // ================================================================ Code-Nodes des Fehleralarms

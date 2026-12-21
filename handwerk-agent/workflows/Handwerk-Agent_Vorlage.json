@@ -751,18 +751,13 @@
               "keyName": "status",
               "condition": "eq",
               "keyValue": "offen"
-            },
-            {
-              "keyName": "faellig_am",
-              "condition": "lte",
-              "keyValue": "={{ $('Kunde laden').first().json.jetzt }}"
             }
           ]
         },
         "returnAll": true
       },
-      "id": "7be12739-64a5-4cda-a721-ec8a2e31d4b1",
-      "name": "Fällige Angebote lesen",
+      "id": "3e6e0708-4c64-4831-a528-8f079d675cdc",
+      "name": "Offene Angebote lesen",
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1,
       "position": [
@@ -779,10 +774,10 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "\n// ----- Node-Logik -----\n// Höchstens 20 je Lauf, der Rest kommt im nächsten Lauf.\nreturn $input.all().map((i) => i.json).filter((z) => z && z.id !== undefined && z.vorgang_id && z.status === 'offen')\n\t.sort((a, b) => String(a.faellig_am).localeCompare(String(b.faellig_am))).slice(0, 20)\n\t.map((z) => ({ json: z }));\n"
+        "jsCode": "\n// ----- Node-Logik -----\n// Höchstens 30 je Lauf: zuerst die fälligen (älteste Frist zuerst), dann die am längsten nicht geprüften.\nconst jetzt = new Date($('Kunde laden').first().json.jetzt).getTime();\nconst faellig = (z) => z.faellig_am && new Date(z.faellig_am).getTime() <= jetzt;\nreturn $input.all().map((i) => i.json).filter((z) => z && z.id !== undefined && z.vorgang_id && z.status === 'offen')\n\t.sort((a, b) => {\n\t\tif (faellig(a) !== faellig(b)) return faellig(a) ? -1 : 1;\n\t\tif (faellig(a)) return String(a.faellig_am).localeCompare(String(b.faellig_am));\n\t\treturn String(a.geprueft_am || '').localeCompare(String(b.geprueft_am || ''));\n\t}).slice(0, 30)\n\t.map((z) => ({ json: z }));\n"
       },
-      "id": "5a54d7a5-8ee8-4d47-aebc-097d7beb6c04",
-      "name": "Fällige aufteilen",
+      "id": "8389a317-cc82-4e88-adc6-2b379ed4ba45",
+      "name": "Offene aufteilen",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -1240,7 +1235,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "\n// ----- Node-Logik -----\n// Änderung aus dem Zweig, der in dieser Runde gelaufen ist (beantwortet / selbst nachgefasst / unzustellbar / nachgefasst).\nconst d = $('Entscheiden').first().json;\nif (d.weg === 'nachfassen') return [{ json: $('Nachfassen (Daten)').first().json }];\nreturn [{ json: d.aenderung }];\n"
+        "jsCode": "\n// ----- Node-Logik -----\n// Änderung aus dem Zweig, der in dieser Runde gelaufen ist (beantwortet / selbst nachgefasst / unzustellbar / nachgefasst /\n// noch nicht fällig). Immer mit Prüfzeitpunkt: die am längsten nicht geprüften offenen Angebote kommen im nächsten Lauf zuerst dran.\nconst d = $('Entscheiden').first().json;\nconst geprueft_am = new Date($('Kunde laden').first().json.jetzt).toISOString();\nif (d.weg === 'nachfassen') return [{ json: { ...$('Nachfassen (Daten)').first().json, geprueft_am } }];\nif (d.weg === 'speichern') return [{ json: { ...d.aenderung, geprueft_am } }];\nreturn [{ json: { geprueft_am } }];\n"
       },
       "id": "547c445d-5ad5-46d8-a2d5-4f8b681991d1",
       "name": "Änderung (Daten)",
@@ -1564,25 +1559,25 @@
       "main": [
         [
           {
-            "node": "Fällige Angebote lesen",
+            "node": "Offene Angebote lesen",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Fällige Angebote lesen": {
+    "Offene Angebote lesen": {
       "main": [
         [
           {
-            "node": "Fällige aufteilen",
+            "node": "Offene aufteilen",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Fällige aufteilen": {
+    "Offene aufteilen": {
       "main": [
         [
           {
@@ -1689,7 +1684,7 @@
         ],
         [
           {
-            "node": "Je Angebot",
+            "node": "Änderung (Daten)",
             "type": "main",
             "index": 0
           }

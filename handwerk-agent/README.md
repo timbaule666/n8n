@@ -10,7 +10,7 @@ Config-driven, je Kunde eine eigene n8n-Kopie. Aufbau: siehe [ARCHITEKTUR.md](AR
   Antwortet der Kunde auf die Rückfrage, wird neu ausgewertet.
 - **Angebote:** Gesendete Elemente → Angebot erkannt (Wörter aus „Angebot erkennen“) → gemerkt mit Frist
   (Werktage inkl. Feiertage/Bundesland oder Kalendertage, früher bei „gültig bis“).
-- **Nachfassen:** stündlich 6–19 Uhr → Antwort gekommen? Sonst Nachfass-Entwurf mit Nachfass-Satz aus dem Sheet.
+- **Nachfassen:** stündlich 6–19 Uhr → alle offenen Angebote auf eine Kundenantwort prüfen (auch vor der Frist: dann sofort „beantwortet“, kein Nachfassen). Erst nach der Frist ohne Antwort: Nachfass-Entwurf mit Nachfass-Satz aus dem Sheet.
 - **Fehler:** gemeinsamer Fehler-Workflow → Telegram, erste Zeile Firmenname.
 - Es wird **nie** gesendet, nur Entwürfe. Outlook-Kategorien und Teams kommen in der nächsten Stufe.
 
@@ -31,7 +31,7 @@ Config-driven, je Kunde eine eigene n8n-Kopie. Aufbau: siehe [ARCHITEKTUR.md](AR
 
 ```
 npm install
-npm run check   # bauen + prüfen + Tests (10.022 Unit Tests)
+npm run check   # bauen + prüfen + Tests (10.026 Unit Tests)
 ```
 
 Die gebauten Workflows enthalten nur Platzhalter (`<kunde-id>`, `<sheet-id>`, `<chat-id>`) und keine Zugänge;
