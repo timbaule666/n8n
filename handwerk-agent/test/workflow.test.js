@@ -418,13 +418,13 @@ test('KI-Antwort prüfen: Labels je Fall (höchstens 2), eigene Labels der Mail 
 	assert.deepEqual(r.labels, ['Anfrage – Rückfrage', 'Dringend']);
 	void voll;
 });
-test('KI-Antwort prüfen: fremdes Gewerk → nur Label, kein Entwurf; KI unsicher → „Bitte prüfen“', async () => {
+test('KI-Antwort prüfen: fremdes Gewerk → Fremdes Gewerk + Bitte prüfen, kein Entwurf; KI unsicher → „Bitte prüfen“', async () => {
 	const [f] = await kiLauf(kiAntwort({ ...OK, dringend: true, fremdes_gewerk: true, passendes_gewerk: 'Elektro' }));
 	assert.equal(f.weg, 'markieren');
 	assert.equal(f.e.art, 'fremdes_gewerk');
 	assert.equal(f.e.html, '');
 	assert.equal(f.e.passendes_gewerk, 'Elektro');
-	assert.deepEqual(f.labels, ['Fremdes Gewerk']);
+	assert.deepEqual(f.labels, ['Fremdes Gewerk', 'Bitte prüfen']);
 	const [u] = await kiLauf({ statusCode: 200, body: { choices: [{ message: { refusal: 'nein' } }] } });
 	assert.equal(u.weg, 'markieren');
 	assert.equal(u.e.art, 'pruefen');

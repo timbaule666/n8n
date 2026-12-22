@@ -65,11 +65,15 @@ function kategorien(cfg, bisher, schluessel) {
 	return [...new Set([...eigene, ...neu])];
 }
 
-/** Labels einer Anfrage: Status (Rückfrage / vollständig / fremdes Gewerk / bitte prüfen) + ggf. Dringend. */
+/**
+ * Labels einer Anfrage: Status (Rückfrage / vollständig) + ggf. Dringend.
+ * Fremdes Gewerk wird wie „KI unsicher“ behandelt: kein Entwurf, immer auch „Bitte prüfen“ (Fremdes Gewerk + Bitte prüfen).
+ */
 function anfrage({ art, dringend, pruefen }) {
 	if (pruefen) return ['pruefen'];
-	const status = art === 'fremdes_gewerk' ? 'fremdes_gewerk' : art === 'rueckfrage' ? 'anfrage_rueckfrage' : 'anfrage_vollstaendig';
-	return dringend && status !== 'fremdes_gewerk' ? [status, 'dringend'] : [status];
+	if (art === 'fremdes_gewerk') return ['fremdes_gewerk', 'pruefen'];
+	const status = art === 'rueckfrage' ? 'anfrage_rueckfrage' : 'anfrage_vollstaendig';
+	return dringend ? [status, 'dringend'] : [status];
 }
 
 /** Label eines Angebots nach dem Stand im Nachfassen ('' = Label bleibt wie es ist). */

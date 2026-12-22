@@ -12,10 +12,11 @@ test('namen: Vorgaben, Überschreiben aus dem Sheet, Kommas entfernt, Doppelte �
 	assert.equal(n.angebot_beantwortet, 'Angebot – beantwortet');
 	assert.equal(Object.keys(n).length, 9);
 });
-test('anfrage: Status + Dringend, höchstens 2; fremdes Gewerk und prüfen ohne Dringend', () => {
+test('anfrage: Status + Dringend, höchstens 2; fremdes Gewerk immer mit Bitte prüfen', () => {
 	assert.deepEqual(l.anfrage({ art: 'antwort', dringend: true }), ['anfrage_vollstaendig', 'dringend']);
 	assert.deepEqual(l.anfrage({ art: 'rueckfrage', dringend: false }), ['anfrage_rueckfrage']);
-	assert.deepEqual(l.anfrage({ art: 'fremdes_gewerk', dringend: true }), ['fremdes_gewerk']);
+	assert.deepEqual(l.anfrage({ art: 'fremdes_gewerk', dringend: true }), ['fremdes_gewerk', 'pruefen']);
+	assert.deepEqual(l.anfrage({ art: 'fremdes_gewerk', dringend: false }), ['fremdes_gewerk', 'pruefen']);
 	assert.deepEqual(l.anfrage({ pruefen: true, dringend: true }), ['pruefen']);
 });
 test('angebot: beantwortet, unzustellbar, nachgefasst, sonst leer', () => {
