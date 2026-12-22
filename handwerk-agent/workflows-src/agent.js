@@ -215,7 +215,7 @@ if (!k.ist_anfrage && k.unsicher) {
 	return [{ json: { anfrage: false, weg: 'markieren', ki: k, e: d, vorgang_id, labels: kategorien(labels.anfrage({ pruefen: true })) } }];
 }
 if (!k.ist_anfrage) return [{ json: { anfrage: false, weg: 'nichts' } }];
-const d = agent.entwurf({ cfg: e.cfg, ki: k, absender_name: a.mail.from && a.mail.from.emailAddress && a.mail.from.emailAddress.name });
+const d = agent.entwurf({ cfg: e.cfg, ki: k, absender_name: a.mail.from && a.mail.from.emailAddress && a.mail.from.emailAddress.name, mail_text: agent.mailText(a.mail) });
 // Fremdes Gewerk: kein Entwurf, nur Label. Sonst Entwurf (Rückfrage/Antwort) + Label, ggf. mit „Dringend“ (höchstens 2 Labels).
 const weg = d.art === agent.ANFRAGE_STATUS.FREMD ? 'markieren' : 'entwurf';
 if (weg === 'markieren') d.passendes_gewerk = k.passendes_gewerk;
@@ -239,7 +239,7 @@ const befuellt = $input.first().json || {};
 // Entwurf nicht angelegt: Lauf abbrechen (Fehler-Alarm); der nächste Lauf versucht die Mail erneut.
 if (Number(angelegt.statusCode) !== 201) throw new Error('Antwort-Entwurf konnte nicht angelegt werden (HTTP ' + (Number(angelegt.statusCode) || 'keine Antwort') + ')');
 if (Number(befuellt.statusCode) !== 200) throw new Error('Antwort-Entwurf konnte nicht befüllt werden (HTTP ' + (Number(befuellt.statusCode) || 'keine Antwort') + ')');
-const z = agent.anfrageZeile({ cfg: e.cfg, mail: a.mail, vorher: a.vorher, e: p.e, entwurf_id: String(angelegt.body.id), jetzt: e.jetzt, vorgang_id: p.vorgang_id });
+const z = agent.anfrageZeile({ cfg: e.cfg, mail: a.mail, vorher: a.vorher, e: p.e, entwurf_id: String(angelegt.body.id), jetzt: e.jetzt, vorgang_id: p.vorgang_id, dringend: !!(p.ki && p.ki.dringend) });
 for (const k of Object.keys(z)) if (z[k] === '' && ['faellig_am', 'erledigt_am', 'loeschen_ab'].includes(k)) delete z[k];
 return [{ json: z }];
 `);
@@ -254,7 +254,7 @@ const m = $input.first().json || {};
 // Mit Entwurf: Zeile aus „Anfrage (Daten)“; nur Label (fremdes Gewerk / bitte prüfen): Zeile ohne Entwurf.
 const z = p.weg === 'entwurf'
 	? { ...$('Anfrage (Daten)').first().json }
-	: agent.anfrageZeile({ cfg: e.cfg, mail: a.mail, vorher: a.vorher, e: p.e, entwurf_id: '', jetzt: e.jetzt, vorgang_id: p.vorgang_id });
+	: agent.anfrageZeile({ cfg: e.cfg, mail: a.mail, vorher: a.vorher, e: p.e, entwurf_id: '', jetzt: e.jetzt, vorgang_id: p.vorgang_id, dringend: !!(p.ki && p.ki.dringend) });
 for (const k of Object.keys(z)) if (z[k] === '' && ['faellig_am', 'erledigt_am', 'loeschen_ab'].includes(k)) delete z[k];
 // Label nicht gesetzt: kein Abbruch (der Entwurf ist schon da), aber im Vorgang vermerkt.
 if (Number(m.statusCode) !== 200) z.grund = (String(z.grund || '') + ' (label: HTTP ' + (Number(m.statusCode) || 'keine Antwort') + ')').trim().slice(0, 200);

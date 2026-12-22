@@ -286,7 +286,7 @@ function kiAuftrag({ cfg, mail, vorher, modell }) {
 		'2. angaben: für JEDE Angabe aus der Liste genau einen Eintrag mit dem Namen wie in der Liste; wert = was die Mail (inkl. zitiertem Verlauf) dazu sagt, kurz und wörtlich nah. Steht nichts dazu: wert = "" (nichts erfinden, nicht raten).',
 		'3. zusammenfassung: 1-2 sachliche Sätze, worum es geht (ohne Telefonnummern, ohne E-Mail-Adressen).',
 		'4. dringend: true bei Notfall (Wasserschaden, Heizungsausfall im Winter, Sturmschaden, eindringendes Wasser, Stromausfall, Brandgeruch) oder ausdrücklicher Eile.',
-		'5. name: Name des Absenders, wie er in der Mail unterschreibt (sonst ""), ohne Anrede.',
+		'5. name: Name der Person, die im Mailtext unterschreibt oder sich vorstellt (sonst ""), ohne Anrede. Nicht einfach den Namen aus "Von:" übernehmen (das Konto kann jemand anderem gehören), keine Firmen- oder Teamnamen.',
 		`6. einleitung: 1-3 Sätze auf ${sprache} in der Anrede "${c.anrede_stil}" für den Antwort-Entwurf: Dank für die Anfrage und kurzer Bezug auf das Anliegen. KEINE Begrüßungszeile, KEINE Grußformel, KEINE Fragen, KEINE Preise, KEINE Termine oder Zusagen.`,
 		`7. fremdes_gewerk: true NUR, wenn die angefragten Arbeiten eindeutig und vollständig zu einem anderen Gewerk gehören und nicht zu "${text(c.gewerk_name || c.gewerk)}" (z. B. Heizung oder Wärmepumpe bei einem Trockenbauer). Gehört auch nur ein Teil zum eigenen Gewerk, oder ist es unklar: false. Die Hinweise des Betriebs gehen vor (dort genannte Leistungen gehören zum Betrieb).`,
 		'8. passendes_gewerk: bei fremdes_gewerk das passende Gewerk in 1-3 Wörtern (z. B. "Heizung und Sanitär", "Elektro"), sonst "".',
@@ -389,13 +389,67 @@ function fehlende(cfg, angaben) {
  * Fremdes Gewerk: kein Text (nur Label).
  * Begrüßung, Fragen und Schluss sind fest; nur die Einleitung kommt von der KI.
  */
-function entwurf({ cfg, ki, absender_name }) {
+// ---------------------------------------------------------------- Name für die Anrede
+
+const FIRMA = /\b(gmbh|mbh|ag|kg|ug|ohg|gbr|e\.?\s?v|team|verwaltung|hausverwaltung|immobilien|firma|service|kundenservice|support|büro|buero|abteilung|info|office|sekretariat|zentrale|holding|group|gruppe)\b/i;
+const GRUSS = /(gr(ü|ue)(ß|ss)e?n?(?!\p{L})|(?<!\p{L})gru(ß|ss)(?!\p{L})|regards|cheers|^\s*(lg|vg|mfg|bg)(?!\p{L})|^\s*(thanks|thank you|many thanks|danke|vielen dank|best|beste)(?!\p{L}))/iu;
+
+/** Sieht der Text wie ein Personenname aus (1–4 Wörter, groß beginnend, keine Firma)? */
+function istPerson(s) {
+	const n = text(s).replace(/\s+/g, ' ').trim();
+	if (!n || n.length > 60 || FIRMA.test(n) || /[\d@]/.test(n)) return false;
+	return /^(?:(?:Dr|Prof|Dipl)\.\s)?[\p{Lu}][\p{L}'’-]*\.?(?:\s[\p{Lu}][\p{L}'’-]*\.?){0,3}$/u.test(n);
+}
+
+/** Nur die neue Nachricht, ohne zitierten Verlauf. */
+function ohneVerlauf(t) {
+	const zeilen = text(t).replace(/\r\n?/g, '\n').split('\n');
+	const ende = zeilen.findIndex((z) => /^\s*(>|_{5,}|-{3,}\s*(original|ursprüngliche)|(von|from|gesendet|sent)\s*:|am .{4,80} schrieb|on .{4,80} wrote)/i.test(z));
+	return (ende >= 0 ? zeilen.slice(0, ende) : zeilen).join('\n');
+}
+
+/**
+ * Name aus der Grußformel am Ende der Mail ("Viele Grüße\nAnna Koch" oder "Viele Grüße, Anna Koch").
+ * Leer, wenn keine eindeutige Unterschrift mit Personennamen gefunden wird.
+ */
+function grussName(mailtext) {
+	const zeilen = ohneVerlauf(mailtext).split('\n').map((z) => z.trim());
+	for (let i = zeilen.length - 1; i >= 0; i--) {
+		const z = zeilen[i];
+		if (!z || z.length > 60 || !GRUSS.test(z)) continue;
+		// "Viele Grüße, Anna" bzw. "LG Anna": Name in derselben Zeile.
+		const komma = z.split(/[,!]/).slice(1).join(',').trim();
+		const gleich = (z.match(/^.*?\b(?:gr(?:ü|ue)(?:ß|ss)e?n?|gru(?:ß|ss)|regards|cheers|lg|vg|mfg|bg)\s+([^,!]+)$/i) || [])[1] || '';
+		const rest = (komma || gleich).trim();
+		if (rest) return istPerson(rest) ? rest.replace(/\s+/g, ' ') : '';
+		const naechste = zeilen.slice(i + 1, i + 3).find((x) => x);
+		return naechste && istPerson(naechste) ? naechste.replace(/\s+/g, ' ') : '';
+	}
+	return '';
+}
+
+/**
+ * Name für die Anrede. Reihenfolge: Unterschrift in der Mail → von der KI erkannter Name (nur wenn er im Mailtext steht)
+ * → Anzeigename des Absenders (nur wenn er wie eine Person aussieht) → keiner (neutrale Anrede).
+ */
+function anredeName({ ki, absender_name, mail_text }) {
+	const hatText = typeof mail_text === 'string';
+	const neu = hatText ? ohneVerlauf(mail_text) : '';
+	const aus = hatText ? grussName(mail_text) : '';
+	if (aus) return aus;
+	const k = text(ki && ki.name).trim();
+	if (k && istPerson(k) && (!hatText || neu.toLowerCase().includes(k.toLowerCase()))) return k;
+	const a = text(absender_name).replace(/\s+/g, ' ').trim();
+	return istPerson(a) ? a : '';
+}
+
+function entwurf({ cfg, ki, absender_name, mail_text }) {
 	const c = cfg;
 	const f = fehlende(c, ki.angaben);
 	// Fremdes Gewerk: kein Entwurf, die Mail bekommt nur das Label.
 	if (ki.fremdes_gewerk) return { art: ANFRAGE_STATUS.FREMD, fragen: [], text: '', html: '', fehlende_pflicht: [], fehlende_optional: [] };
 	const art = f.pflicht.length ? ANFRAGE_STATUS.RUECKFRAGE : ANFRAGE_STATUS.ANTWORT;
-	const name = ki.name || (/^[\p{L}][\p{L} .'-]{1,59}$/u.test(text(absender_name).trim()) ? text(absender_name).trim() : '');
+	const name = anredeName({ ki, absender_name, mail_text });
 	const en = c.sprache === 'en';
 	const du = c.anrede_stil === 'Du';
 	const vorname = name.split(' ')[0];
@@ -419,7 +473,7 @@ function entwurf({ cfg, ki, absender_name }) {
 
 
 /** Zeile für hb_vorgaenge zur Anfrage (neu oder Aktualisierung bei Antwort auf die Rückfrage). */
-function anfrageZeile({ cfg, mail, vorher, e, entwurf_id, jetzt, vorgang_id }) {
+function anfrageZeile({ cfg, mail, vorher, e, entwurf_id, jetzt, vorgang_id, dringend }) {
 	return {
 		vorgang_id: vorher ? text(vorher.vorgang_id) : vorgang_id,
 		kunde_id: cfg.kunde_id,
@@ -434,6 +488,8 @@ function anfrageZeile({ cfg, mail, vorher, e, entwurf_id, jetzt, vorgang_id }) {
 		status: e.art,
 		art: e.art,
 		entwurf_id: text(entwurf_id),
+		// Dringend bleibt im Vorgang erhalten, auch wenn die Antwort auf die Rückfrage es nicht mehr sagt.
+		dringend: dringend === true || (vorher && (vorher.dringend === true || vorher.dringend === 'true')) === true,
 		grund: e.art === ANFRAGE_STATUS.FREMD ? 'fremdes gewerk' + (e.passendes_gewerk ? ': ' + text(e.passendes_gewerk).slice(0, 60) : '') : e.art === ANFRAGE_STATUS.PRUEFEN ? 'ki unsicher – bitte prüfen' : e.fehlende_pflicht.length ? `fehlt: ${e.fehlende_pflicht.join(', ')}`.slice(0, 200) : '',
 		erledigt_am: e.art !== ANFRAGE_STATUS.RUECKFRAGE ? new Date(jetzt).toISOString() : '',
 		loeschen_ab: loeschenAb(jetzt, cfg),
@@ -448,4 +504,4 @@ function nachfassZusatz(cfg) {
 }
 
 
-module.exports = { TYP, ANFRAGE_STATUS, PROP_HB, MAX_FRAGEN, SCHEMA, maskieren, kundeLaden, seitFuer, seitMerken, cfgLesen, begriffFinden, istAgentenMail, mailText, einordnen, externeEmpfaenger, angebotZeile, kiAuftrag, kiErgebnis, fehlende, entwurf, anfrageZeile, nachfassZusatz, loeschenAb };
+module.exports = { TYP, ANFRAGE_STATUS, PROP_HB, MAX_FRAGEN, SCHEMA, maskieren, kundeLaden, seitFuer, seitMerken, cfgLesen, begriffFinden, istAgentenMail, mailText, einordnen, externeEmpfaenger, angebotZeile, kiAuftrag, kiErgebnis, fehlende, istPerson, grussName, anredeName, entwurf, anfrageZeile, nachfassZusatz, loeschenAb };

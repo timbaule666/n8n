@@ -335,3 +335,76 @@ test('anfrageZeile: fremdes Gewerk ist erledigt (keine Rückfrage, kein Nachfass
 	assert.equal(r.anfragen.length, 0);
 	assert.equal(r.uebersprungen.anfrage_erledigt, 1);
 });
+
+// ---------------------------------------------------------------- Anrede: Name aus der Unterschrift (nur erfundene Namen)
+test('grussName: Unterschrift unter der Grußformel', () => {
+	assert.equal(h.grussName('Hallo,\n\nbitte ein Angebot.\n\nViele Grüße\nAnna Koch'), 'Anna Koch');
+	assert.equal(h.grussName('Text\n\nViele Grüße, Anna Koch'), 'Anna Koch');
+	assert.equal(h.grussName('Text\nLG Petra'), 'Petra');
+	assert.equal(h.grussName('Text\r\n\r\nDanke und Grüße\r\nJonas Muster\r\n'), 'Jonas Muster');
+	assert.equal(h.grussName('Text\nMit freundlichen Grüßen\n\nDr. Eva Maria Schulz\nTel. 0170 000'), 'Dr. Eva Maria Schulz');
+	assert.equal(h.grussName('Text\nBest regards,\nJohn Smith'), 'John Smith');
+});
+test('grussName: keine Person → leer (neutrale Anrede)', () => {
+	assert.equal(h.grussName('Text\n\nMit freundlichen Grüßen\nMüller Bau GmbH'), '');
+	assert.equal(h.grussName('Text\n\nViele Grüße\nIhr Team Hausverwaltung'), '');
+	assert.equal(h.grussName('Text ohne Gruß am Ende'), '');
+	assert.equal(h.grussName('Danke!\nWir brauchen das schnell'), '');
+	assert.equal(h.grussName(''), '');
+	assert.equal(h.grussName(undefined), '');
+});
+test('grussName: zitierter Verlauf zählt nicht', () => {
+	const t = 'Hier die Angaben.\n\nViele Grüße\nKarl Heinz\n\nAm 12.12.2026 schrieb Test Betrieb:\n> Viele Grüße\n> Test Betrieb';
+	assert.equal(h.grussName(t), 'Karl Heinz');
+	assert.equal(h.grussName('Nur die Angaben.\n\nAm 12.12.2026 schrieb Erika Muster:\n> Viele Grüße\n> Erika Muster'), '');
+	assert.equal(h.grussName('Angaben anbei\n________________\nVon: Erika Muster\nViele Grüße\nErika Muster'), '');
+});
+test('istPerson: Namen ja, Firmen/Teams/Adressen nein', () => {
+	for (const n of ['Anna Koch', 'Petra', 'Dr. Eva Schulz', 'Hans-Peter Müller', "Sean O'Neill", 'Jean Luc Picard Junior']) assert.equal(h.istPerson(n), true, n);
+	for (const n of ['', 'anna koch', 'Müller Bau GmbH', 'Ihr Team', 'Hausverwaltung Meier', 'info@firma.example', 'Anna 2', 'A B C D E', 'x'.repeat(70)]) assert.equal(h.istPerson(n), false, n);
+});
+test('anredeName: Unterschrift vor KI-Name vor Anzeigename', () => {
+	const mt = 'Hallo,\nbitte Angebot.\n\nViele Grüße\nAnna Koch';
+	assert.equal(h.anredeName({ ki: { name: 'Konto Inhaber' }, absender_name: 'Konto Inhaber', mail_text: mt }), 'Anna Koch');
+	// KI-Name nur, wenn er im Mailtext steht (nicht bloß im Absender).
+	assert.equal(h.anredeName({ ki: { name: 'Konto Inhaber' }, absender_name: 'Hausverwaltung Meier GmbH', mail_text: 'Hallo, bitte Angebot.' }), '');
+	assert.equal(h.anredeName({ ki: { name: 'Lisa Berg' }, absender_name: 'Konto Inhaber', mail_text: 'Hallo, hier ist Lisa Berg, ich brauche ein Angebot.' }), 'Lisa Berg');
+	// Ohne Unterschrift und ohne KI-Name: Anzeigename, wenn er wie eine Person aussieht.
+	assert.equal(h.anredeName({ ki: { name: '' }, absender_name: 'Max Kunde', mail_text: 'Hallo, bitte Angebot.' }), 'Max Kunde');
+	assert.equal(h.anredeName({ ki: { name: '' }, absender_name: 'Service Team', mail_text: 'Hallo, bitte Angebot.' }), '');
+	// Ohne Mailtext (alter Aufruf): KI-Name wie bisher.
+	assert.equal(h.anredeName({ ki: { name: 'Lisa Berg' }, absender_name: 'Max Kunde' }), 'Lisa Berg');
+});
+test('entwurf: Anrede aus der Unterschrift, nicht aus dem Konto-Namen', () => {
+	const e = h.entwurf({ cfg: CFG, ki: ki({}, { name: 'Konto Inhaber' }), absender_name: 'Konto Inhaber', mail_text: 'Bitte Angebot.\n\nViele Grüße, Anna Koch' });
+	assert.match(e.text, /^Guten Tag Anna Koch,/);
+	const n = h.entwurf({ cfg: CFG, ki: ki({}, { name: 'Konto Inhaber' }), absender_name: 'Müller Bau GmbH', mail_text: 'Bitte Angebot.' });
+	assert.match(n.text, /^Guten Tag,/);
+	const du = h.cfgLesen(cfgText({ anrede: 'Du' }));
+	assert.match(h.entwurf({ cfg: du, ki: ki({}), absender_name: 'X Y', mail_text: 'Text\nLG Petra Sommer' }).text, /^Hallo Petra,/);
+});
+{
+	// Kombinationen: Grußformel × Name × Zeilenform × Verlauf.
+	const formeln = ['Viele Grüße', 'Mit freundlichen Grüßen', 'Beste Grüße', 'Liebe Grüße', 'Danke und Grüße', 'Herzliche Grüße', 'Gruß', 'Freundliche Grüße', 'Best regards', 'Kind regards'];
+	const namen = ['Anna Koch', 'Jonas Muster', 'Petra', 'Dr. Eva Schulz', 'Hans-Peter Berg'];
+	for (const f of formeln) for (const n of namen) for (const form of ['zeile', 'komma']) for (const verlauf of [false, true]) {
+		test(`grussName: "${f}" ${form} ${n}${verlauf ? ' + Verlauf' : ''}`, () => {
+			let t = 'Guten Tag,\nbitte um ein Angebot.\n\n' + (form === 'zeile' ? `${f}\n${n}` : `${f}, ${n}`);
+			if (verlauf) t += '\n\nAm 01.12.2026 schrieb Test Betrieb:\n> Mit freundlichen Grüßen\n> Konto Inhaber';
+			assert.equal(h.grussName(t), n);
+			assert.equal(h.anredeName({ ki: { name: 'Konto Inhaber' }, absender_name: 'Konto Inhaber', mail_text: t }), n);
+		});
+	}
+}
+
+// ---------------------------------------------------------------- Dringend im Vorgang
+test('anfrageZeile: dringend wird gespeichert und bleibt bei der Antwort auf die Rückfrage erhalten', () => {
+	const m = mail();
+	const e = h.entwurf({ cfg: CFG, ki: ki({}) });
+	assert.equal(h.anfrageZeile({ cfg: CFG, mail: m, vorher: null, e, entwurf_id: 'E1', jetzt: JETZT, vorgang_id: 'V-1', dringend: true }).dringend, true);
+	assert.equal(h.anfrageZeile({ cfg: CFG, mail: m, vorher: null, e, entwurf_id: 'E1', jetzt: JETZT, vorgang_id: 'V-1', dringend: false }).dringend, false);
+	assert.equal(h.anfrageZeile({ cfg: CFG, mail: m, vorher: null, e, entwurf_id: 'E1', jetzt: JETZT, vorgang_id: 'V-1' }).dringend, false);
+	assert.equal(h.anfrageZeile({ cfg: CFG, mail: m, vorher: { vorgang_id: 'V-1', nachfass_nr: 0, dringend: true }, e, entwurf_id: '', jetzt: JETZT, vorgang_id: 'V-x', dringend: false }).dringend, true);
+	assert.equal(h.anfrageZeile({ cfg: CFG, mail: m, vorher: { vorgang_id: 'V-1', nachfass_nr: 0, dringend: 'true' }, e, entwurf_id: '', jetzt: JETZT, vorgang_id: 'V-x' }).dringend, true);
+	assert.equal(h.anfrageZeile({ cfg: CFG, mail: m, vorher: { vorgang_id: 'V-1', nachfass_nr: 0, dringend: null }, e, entwurf_id: '', jetzt: JETZT, vorgang_id: 'V-x' }).dringend, false);
+});
