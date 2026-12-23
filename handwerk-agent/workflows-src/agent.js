@@ -215,7 +215,7 @@ if (!k.ist_anfrage && k.unsicher) {
 	return [{ json: { anfrage: false, weg: 'markieren', ki: k, e: d, vorgang_id, labels: kategorien(labels.anfrage({ pruefen: true })) } }];
 }
 if (!k.ist_anfrage) return [{ json: { anfrage: false, weg: 'nichts' } }];
-const d = agent.entwurf({ cfg: e.cfg, ki: k, absender_name: a.mail.from && a.mail.from.emailAddress && a.mail.from.emailAddress.name, mail_text: agent.mailText(a.mail) });
+const d = agent.entwurf({ cfg: e.cfg, ki: k, absender_name: a.mail.from && a.mail.from.emailAddress && a.mail.from.emailAddress.name, mail_text: agent.mailText(a.mail), vorher: a.vorher });
 // Fremdes Gewerk: kein Entwurf, Labels „Fremdes Gewerk“ + „Bitte prüfen“. Sonst Entwurf (Rückfrage/Antwort) + Label, ggf. mit „Dringend“ (höchstens 2 Labels).
 const weg = d.art === agent.ANFRAGE_STATUS.FREMD ? 'markieren' : 'entwurf';
 if (weg === 'markieren') d.passendes_gewerk = k.passendes_gewerk;

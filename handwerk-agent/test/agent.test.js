@@ -408,3 +408,43 @@ test('anfrageZeile: dringend wird gespeichert und bleibt bei der Antwort auf die
 	assert.equal(h.anfrageZeile({ cfg: CFG, mail: m, vorher: { vorgang_id: 'V-1', nachfass_nr: 0, dringend: 'true' }, e, entwurf_id: '', jetzt: JETZT, vorgang_id: 'V-x' }).dringend, true);
 	assert.equal(h.anfrageZeile({ cfg: CFG, mail: m, vorher: { vorgang_id: 'V-1', nachfass_nr: 0, dringend: null }, e, entwurf_id: '', jetzt: JETZT, vorgang_id: 'V-x' }).dringend, false);
 });
+
+// ================================================================ Antwort auf die Rückfrage: Angaben aus der ersten Mail bleiben bekannt
+const P = CFG.regeln.pflichtangabe.map((a) => a.name);
+const rueck = (offen) => ({ vorgang_id: 'V-1', status: 'rueckfrage', grund: `fehlt: ${offen.join(', ')}`, nachfass_nr: 0 });
+test('entwurf: Antwort auf Rückfrage ohne Verlauf fragt nur noch, was vorher fehlte', () => {
+	const e = h.entwurf({ cfg: CFG, ki: ki({ 'Adresse der Baustelle': 'Lindenstraße 4' }), vorher: rueck(['Adresse der Baustelle', 'Telefonnummer']) });
+	assert.equal(e.art, 'rueckfrage');
+	assert.deepEqual(e.fehlende_pflicht, ['Telefonnummer']);
+});
+test('entwurf: Antwort auf Rückfrage liefert alles, was fehlte → Antwort-Entwurf', () => {
+	const e = h.entwurf({ cfg: CFG, ki: ki({ 'Adresse der Baustelle': 'x', Telefonnummer: '0171' }), vorher: rueck(['Adresse der Baustelle', 'Telefonnummer']) });
+	assert.equal(e.art, 'antwort');
+	assert.deepEqual(e.fehlende_pflicht, []);
+});
+test('entwurf: ohne Rückfrage vorher zählt nur die aktuelle Mail', () => {
+	for (const vorher of [null, undefined, { status: 'antwort', grund: '' }, { status: 'rueckfrage', grund: '' }, { status: 'rueckfrage', grund: 'ki unsicher – bitte prüfen' }]) {
+		const e = h.entwurf({ cfg: CFG, ki: ki({}), vorher });
+		assert.deepEqual(e.fehlende_pflicht, P, JSON.stringify(vorher));
+	}
+});
+test('entwurf: Namen im gespeicherten Grund unabhängig von Groß-/Kleinschreibung und Leerzeichen', () => {
+	const e = h.entwurf({ cfg: CFG, ki: ki({}), vorher: { status: 'rueckfrage', grund: 'Fehlt:  telefonnummer ,ADRESSE DER BAUSTELLE' } });
+	assert.deepEqual(e.fehlende_pflicht, ['Adresse der Baustelle', 'Telefonnummer']);
+});
+test('fehlende: ohne offen-Liste unverändert', () => {
+	assert.deepEqual(h.fehlende(CFG, {}).pflicht.map((a) => a.name), P);
+});
+// Alle Kombinationen: vorher offen × jetzt genannt → fehlt = vorher offen ∩ nicht genannt
+for (let m = 1; m < 1 << P.length; m++) {
+	for (let n = 0; n < 1 << P.length; n++) {
+		const offen = P.filter((_, i) => m & (1 << i));
+		const genannt = P.filter((_, i) => n & (1 << i));
+		test(`entwurf Rückfrage-Antwort: offen [${offen.join('|')}] · genannt [${genannt.join('|')}]`, () => {
+			const e = h.entwurf({ cfg: CFG, ki: ki(Object.fromEntries(genannt.map((g) => [g, 'x']))), vorher: rueck(offen) });
+			const soll = offen.filter((o) => !genannt.includes(o));
+			assert.deepEqual(e.fehlende_pflicht, soll);
+			assert.equal(e.art, soll.length ? 'rueckfrage' : 'antwort');
+		});
+	}
+}

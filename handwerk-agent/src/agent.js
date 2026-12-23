@@ -376,10 +376,25 @@ function frageFuer(a, cfg) {
 	return cfg.anrede_stil === 'Du' ? `Kannst du uns noch sagen: ${a.name}?` : `Können Sie uns noch mitteilen: ${a.name}?`;
 }
 
-/** Welche Angaben fehlen? Pflichtangaben zuerst, dann weitere Angaben; höchstens drei Rückfragen. */
-function fehlende(cfg, angaben) {
+/**
+ * Welche Pflichtangaben fehlten in der letzten Runde? Aus dem gespeicherten Grund "fehlt: A, B" des Vorgangs.
+ * null = unbekannt (keine Rückfrage vorher), dann zählt nur die aktuelle Mail.
+ */
+function vorherOffen(vorher) {
+	if (!vorher || text(vorher.status) !== ANFRAGE_STATUS.RUECKFRAGE) return null;
+	const m = /^fehlt:\s*(.*)$/i.exec(text(vorher.grund).trim());
+	if (!m) return null;
+	return new Set(m[1].split(',').map((x) => norm(x)).filter(Boolean));
+}
+
+/**
+ * Welche Angaben fehlen? Pflichtangaben zuerst, dann weitere Angaben; höchstens drei Rückfragen.
+ * Bei der Antwort auf eine Rückfrage (offen = vorherOffen(...)) kann nur fehlen, was vorher schon fehlte:
+ * Angaben aus der ersten Mail gehen nicht verloren, wenn der Kunde ohne zitierten Verlauf antwortet.
+ */
+function fehlende(cfg, angaben, offen) {
 	const w = angaben || {};
-	const pflicht = cfg.regeln.pflichtangabe.filter((a) => !w[a.name]);
+	const pflicht = cfg.regeln.pflichtangabe.filter((a) => !w[a.name] && (!offen || offen.has(norm(a.name))));
 	const optional = cfg.regeln.angabe.filter((a) => !w[a.name]);
 	return { pflicht, optional, fragen: [...pflicht, ...optional].slice(0, MAX_FRAGEN) };
 }
@@ -443,9 +458,9 @@ function anredeName({ ki, absender_name, mail_text }) {
 	return istPerson(a) ? a : '';
 }
 
-function entwurf({ cfg, ki, absender_name, mail_text }) {
+function entwurf({ cfg, ki, absender_name, mail_text, vorher }) {
 	const c = cfg;
-	const f = fehlende(c, ki.angaben);
+	const f = fehlende(c, ki.angaben, vorherOffen(vorher));
 	// Fremdes Gewerk: kein Entwurf, die Mail bekommt nur das Label.
 	if (ki.fremdes_gewerk) return { art: ANFRAGE_STATUS.FREMD, fragen: [], text: '', html: '', fehlende_pflicht: [], fehlende_optional: [] };
 	const art = f.pflicht.length ? ANFRAGE_STATUS.RUECKFRAGE : ANFRAGE_STATUS.ANTWORT;
