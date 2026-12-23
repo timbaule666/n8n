@@ -98,8 +98,28 @@ test('Vorlage: Mail-Schleife kehrt auf jedem Weg zurück, Zeitpunkt erst am Ende
 	assert.deepEqual(ziele(WF, 'Anfrage (Daten)', 0), ['Anfrage markieren']);
 	assert.deepEqual(ziele(WF, 'Anfrage markieren', 0), ['Anfrage (Zeile)']);
 	assert.deepEqual(ziele(WF, 'Anfrage (Zeile)', 0), ['Anfrage speichern']);
-	assert.deepEqual(ziele(WF, 'Anfrage speichern', 0), ['Je Mail']);
+	assert.deepEqual(ziele(WF, 'Anfrage speichern', 0), ['Verlauf-Labels lesen']);
+	assert.deepEqual(ziele(WF, 'Verlauf-Labels lesen', 0), ['Verlauf-Labels Ziele']);
+	assert.deepEqual(ziele(WF, 'Verlauf-Labels Ziele', 0), ['Verlauf-Labels setzen']);
+	assert.deepEqual(ziele(WF, 'Verlauf-Labels setzen', 0), ['Je Mail']);
 	assert.equal(node(WF, 'Anfrage oder Angebot?').parameters.options.fallbackOutput, 'extra');
+});
+test('Vorlage: Verlauf-Labels – nur der eigene Verlauf, einmal je Mail, Fehler brechen nicht ab', () => {
+	const l = node(WF, 'Verlauf-Labels lesen');
+	assert.equal(l.parameters.method, 'GET');
+	assert.equal(l.executeOnce, true);
+	assert.equal(l.parameters.options.response.response.neverError, true);
+	const f = l.parameters.queryParameters.parameters.find((x) => x.name === '$filter').value;
+	assert.match(f, /conversationId eq/);
+	assert.match(f, /\$\('Je Mail'\)\.first\(\)\.json\.mail\.conversationId/);
+	assert.match(f, /replace\(\/'\/g/);
+	const z = node(WF, 'Verlauf-Labels Ziele').parameters.jsCode;
+	assert.match(z, /labels\.verlaufZiele\(/);
+	assert.match(z, /id: '', categories: \[\]/);
+	const p = node(WF, 'Verlauf-Labels setzen');
+	assert.equal(p.parameters.method, 'PATCH');
+	assert.match(p.parameters.url, /keine-mail/);
+	assert.equal(p.parameters.options.response.response.neverError, true);
 });
 test('Vorlage: Nachfass-Schleife kehrt auf jedem Weg zurück', () => {
 	assert.deepEqual(ziele(WF, 'Je Angebot', 1), ['Antwortsuche vorbereiten']);

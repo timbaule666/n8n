@@ -263,6 +263,21 @@ return [{ json: z }];
 	const anfrageSpeichern = wf.tabelle('Anfrage speichern', [4440, -300], 'upsert', TABELLE, {
 		bedingungen: [['kunde_id', 'eq', `={{ ${S}.kunde_id }}`], ['typ', 'eq', 'anfrage'], ['conversation_id', 'eq', "={{ $json.conversation_id || '__kein_verlauf__' }}"]],
 	});
+	// Verlauf aufräumen: ältere Mails verlieren ihre Anfrage-Labels, im Verlauf steht nur der aktuelle Stand.
+	const verlaufLesen = graph(wf, 'Verlauf-Labels lesen', [4660, -300], 'GET', `=${GRAPH}/users/${P}/messages`, {
+		query: { $filter: "={{ \"conversationId eq '\" + String($('Je Mail').first().json.mail.conversationId || 'kein-verlauf').replace(/'/g, \"''\") + \"'\" }}", $select: 'id,categories', $top: '50' },
+		node: { retryOnFail: false, executeOnce: true },
+	}, VOLL);
+	const verlaufZiele = wf.code('Verlauf-Labels Ziele', [4880, -300], ['labels'], `
+const r = $input.first().json || {};
+const mails = Number(r.statusCode) === 200 && r.body && Array.isArray(r.body.value) ? r.body.value : [];
+const ziele = labels.verlaufZiele(${S}, mails, String($('Je Mail').first().json.mail.id || ''));
+// Mindestens ein Item, damit die Schleife weiterläuft (ohne Ziel: Aufruf ins Leere, ohne Wirkung).
+return (ziele.length ? ziele : [{ id: '', categories: [] }]).map((json) => ({ json }));
+`);
+	const verlaufSetzen = graph(wf, 'Verlauf-Labels setzen', [5100, -300], 'PATCH',
+		`=${GRAPH}/users/${P}/messages/{{ encodeURIComponent($json.id || 'keine-mail') }}`,
+		{ body: '={{ JSON.stringify({ categories: $json.categories }) }}', node: { retryOnFail: false } }, VOLL);
 
 	// ================================================================ Nachfassen (stündlich)
 	const loeschen = wf.tabelle('Alte Vorgänge löschen', [1120, 300], 'deleteRows', TABELLE, {
@@ -508,7 +523,7 @@ return labels.fehlende(${S}, r.body.value).map((json) => ({ json }));
 	wf.verbinde(istAnfrage, antwortAnlegen, 0);
 	wf.verbinde(istAnfrage, mailMarkieren, 1);
 	wf.verbinde(istAnfrage, jeMail, 2);
-	wf.kette(antwortAnlegen, entwurfBefuellen, anfrageDaten, mailMarkieren, anfrageZeile, anfrageSpeichern, jeMail);
+	wf.kette(antwortAnlegen, entwurfBefuellen, anfrageDaten, mailMarkieren, anfrageZeile, anfrageSpeichern, verlaufLesen, verlaufZiele, verlaufSetzen, jeMail);
 
 	wf.kette(loeschen, faellig, aufteilen, jeAngebot);
 	wf.verbinde(jeAngebot, vorbereiten, 1);

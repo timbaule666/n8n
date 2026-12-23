@@ -41,3 +41,42 @@ test('fehlende/alle: Farben je Label, Vergleich ohne Groß/Klein', () => {
 	assert.equal(l.fehlende({}, null).length, 9);
 	assert.ok(l.fehlende({}, []).every((x) => /^preset\d+$/.test(x.color) && Object.keys(x).length === 2));
 });
+
+// ================================================================ Verlauf aufräumen
+const CFGV = { label_anfrage_rueckfrage: '', label_dringend: 'Eilt' };
+test('verlaufZiele: ältere Mails verlieren Anfrage-Labels, eigene und Angebots-Labels bleiben', () => {
+	const mails = [
+		{ id: 'a', categories: ['Anfrage – Rückfrage', 'Kunde VIP'] },
+		{ id: 'b', categories: ['Anfrage – vollständig'] },
+		{ id: 'c', categories: ['Angebot – offen', 'Anfrage – Rückfrage'] },
+		{ id: 'd', categories: ['Kunde VIP'] },
+		{ id: 'neu', categories: ['Anfrage – vollständig'] },
+	];
+	assert.deepEqual(l.verlaufZiele(CFGV, mails, 'neu'), [
+		{ id: 'a', categories: ['Kunde VIP'] },
+		{ id: 'b', categories: [] },
+		{ id: 'c', categories: ['Angebot – offen'] },
+	]);
+});
+test('verlaufZiele: eigene Label-Namen aus dem Sheet und Standardnamen werden erkannt', () => {
+	const z = l.verlaufZiele(CFGV, [{ id: 'x', categories: ['Eilt', 'Dringend', 'bitte prüfen', 'FREMDES GEWERK'] }], 'y');
+	assert.deepEqual(z, [{ id: 'x', categories: [] }]);
+});
+test('verlaufZiele: leere oder kaputte Eingaben → keine Ziele', () => {
+	for (const m of [null, undefined, [], [null], [{}], [{ id: '' }], 'x', [{ id: 'neu', categories: ['Anfrage – Rückfrage'] }]]) {
+		assert.deepEqual(l.verlaufZiele(CFGV, m, 'neu'), [], JSON.stringify(m));
+	}
+});
+for (const k of ['anfrage_rueckfrage', 'anfrage_vollstaendig', 'fremdes_gewerk', 'dringend', 'pruefen']) {
+	for (const eigen of [[], ['Privat'], ['Privat', 'Rechnung']]) {
+		test(`verlaufZiele: ${k} wird entfernt, eigene ${JSON.stringify(eigen)} bleiben`, () => {
+			const z = l.verlaufZiele({}, [{ id: 'alt', categories: [...eigen, l.LABELS[k][0]] }], 'neu');
+			assert.deepEqual(z, [{ id: 'alt', categories: eigen }]);
+		});
+	}
+}
+for (const k of ['angebot_offen', 'angebot_beantwortet', 'angebot_nachgefasst', 'angebot_unzustellbar']) {
+	test(`verlaufZiele: ${k} bleibt unangetastet`, () => {
+		assert.deepEqual(l.verlaufZiele({}, [{ id: 'alt', categories: [l.LABELS[k][0]] }], 'neu'), []);
+	});
+}

@@ -448,3 +448,74 @@ for (let m = 1; m < 1 << P.length; m++) {
 		});
 	}
 }
+
+// ================================================================ Rückfrage-Runden klingen verschieden, Wir-Form
+const ERSTE = 'Damit wir Ihnen ein passendes Angebot erstellen können';
+test('entwurf: zweite Rückfrage klingt anders als die erste (eine Angabe)', () => {
+	const e = h.entwurf({ cfg: CFG, ki: ki({ 'Adresse der Baustelle': 'x' }, { einleitung: '' }), vorher: rueck(['Adresse der Baustelle', 'Telefonnummer']) });
+	assert.equal(e.art, 'rueckfrage');
+	assert.doesNotMatch(e.text, new RegExp(ERSTE));
+	assert.match(e.text, /Eine Angabe fehlt uns allerdings noch:/);
+	assert.match(e.text, /Sobald wir das haben, können wir Ihr Angebot vorbereiten\./);
+	assert.match(e.text, /vielen Dank für Ihre Rückmeldung\./);
+	assert.deepEqual(e.fragen.length, 1);
+});
+test('entwurf: zweite Rückfrage mit mehreren Angaben', () => {
+	const e = h.entwurf({ cfg: CFG, ki: ki({}), vorher: rueck(['Adresse der Baustelle', 'Telefonnummer']) });
+	assert.match(e.text, /Ein paar Angaben fehlen uns allerdings noch:/);
+	assert.equal(e.fragen.length, 2);
+});
+test('entwurf: dritte Runde klingt wieder anders', () => {
+	const e = h.entwurf({ cfg: CFG, ki: ki({}), vorher: { ...rueck(['Telefonnummer']), nachfass_nr: 1 } });
+	assert.match(e.text, /Zum Schluss bräuchten wir nur noch Folgendes:/);
+	assert.match(e.text, /Dann haben wir alles beisammen\./);
+	assert.doesNotMatch(e.text, new RegExp(ERSTE));
+});
+test('entwurf: erste Rückfrage unverändert', () => {
+	const e = h.entwurf({ cfg: CFG, ki: ki({}) });
+	assert.match(e.text, new RegExp(ERSTE));
+	assert.match(e.text, /Vielen Dank vorab für Ihre Rückmeldung\./);
+});
+test('entwurf: ab der zweiten Rückfrage keine freiwilligen Fragen mehr', () => {
+	const e = h.entwurf({ cfg: CFG, ki: ki({}), vorher: rueck(['Telefonnummer']) });
+	assert.deepEqual(e.fragen, [CFG.regeln.pflichtangabe.find((a) => a.name === 'Telefonnummer').frage]);
+});
+test('entwurf: zweite Rückfrage in Du-Form und Englisch', () => {
+	const du = h.cfgLesen(cfgText({ anrede: 'Du' }));
+	const e1 = h.entwurf({ cfg: du, ki: ki({}, { einleitung: '' }), vorher: rueck(['Telefonnummer']) });
+	assert.match(e1.text, /Eine Angabe fehlt uns allerdings noch:/);
+	assert.match(e1.text, /dein Angebot vorbereiten/);
+	assert.match(e1.text, /vielen Dank für deine Rückmeldung\./);
+	const en = h.cfgLesen(cfgText({ sprache: 'en' }));
+	const e2 = h.entwurf({ cfg: en, ki: ki({}, { einleitung: '' }), vorher: rueck(['Telefonnummer']) });
+	assert.match(e2.text, /There is just one more detail we need:/);
+	assert.match(e2.text, /Thank you for getting back to us\./);
+});
+for (const runde of [0, 1, 2, 3]) {
+	for (const eine of [true, false]) {
+		for (const [en, du] of [[false, false], [false, true], [true, false]]) {
+			test(`rueckfrageSaetze: Runde ${runde}, ${eine ? 'eine' : 'mehrere'}, ${en ? 'en' : du ? 'du' : 'sie'}`, () => {
+				const [vor, nach] = h.rueckfrageSaetze({ runde, eine, en, du });
+				assert.ok(vor.endsWith(':') && nach.length > 5);
+				if (runde > 0) assert.notEqual(vor, h.rueckfrageSaetze({ runde: 0, eine, en, du })[0]);
+				if (runde > 1) assert.notEqual(vor, h.rueckfrageSaetze({ runde: 1, eine, en, du })[0]);
+				if (!en) assert.doesNotMatch(`${vor} ${nach}`, /(?<!\p{L})(ich|mich|mir|mein)(?!\p{L})/iu);
+			});
+		}
+	}
+}
+test('kiAuftrag: verlangt die Wir-Form', () => {
+	const r = h.kiAuftrag({ cfg: CFG, mail: { subject: 'x', body: { content: 'y' } }, vorher: null, modell: 'm' });
+	assert.match(r.messages[0].content, /Wir-Form/);
+	assert.match(r.messages[0].content, /NIE in der Ich-Form/);
+});
+for (const satz of ['Ich habe die Adresse notiert.', 'Vielen Dank, ich melde mich.', 'Danke, das hilft mir weiter.', 'Gerne sehe ich mir das an.', 'Meine Kollegen prüfen das.', 'Danke für die Nachricht an mich.']) {
+	test(`kiErgebnis: Ich-Form wird verworfen – "${satz}"`, () => {
+		assert.equal(h.kiErgebnis(kiAntwort({ ...OK, einleitung: satz }), CFG).einleitung, '');
+	});
+}
+for (const satz of ['Wir haben die Adresse notiert.', 'Vielen Dank für Ihre Rückmeldung zur Wand im Büro.', 'Danke, das hilft uns weiter.', 'Michael Ichmann danken wir.']) {
+	test(`kiErgebnis: Wir-Form bleibt – "${satz}"`, () => {
+		assert.equal(h.kiErgebnis(kiAntwort({ ...OK, einleitung: satz }), CFG).einleitung, satz);
+	});
+}

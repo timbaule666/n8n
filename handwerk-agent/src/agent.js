@@ -287,7 +287,7 @@ function kiAuftrag({ cfg, mail, vorher, modell }) {
 		'3. zusammenfassung: 1-2 sachliche Sätze, worum es geht (ohne Telefonnummern, ohne E-Mail-Adressen).',
 		'4. dringend: true bei Notfall (Wasserschaden, Heizungsausfall im Winter, Sturmschaden, eindringendes Wasser, Stromausfall, Brandgeruch) oder ausdrücklicher Eile.',
 		'5. name: Name der Person, die im Mailtext unterschreibt oder sich vorstellt (sonst ""), ohne Anrede. Nicht einfach den Namen aus "Von:" übernehmen (das Konto kann jemand anderem gehören), keine Firmen- oder Teamnamen.',
-		`6. einleitung: 1-3 Sätze auf ${sprache} in der Anrede "${c.anrede_stil}" für den Antwort-Entwurf: Dank für die Anfrage und kurzer Bezug auf das Anliegen. KEINE Begrüßungszeile, KEINE Grußformel, KEINE Fragen, KEINE Preise, KEINE Termine oder Zusagen.`,
+		`6. einleitung: 1-3 Sätze auf ${sprache} in der Anrede "${c.anrede_stil}" für den Antwort-Entwurf: Dank für die Anfrage (bzw. bei einer Antwort auf unsere Rückfrage: Dank für die Rückmeldung) und kurzer Bezug auf das Anliegen. Immer in der Wir-Form des Betriebs (wir, uns, unser), NIE in der Ich-Form. KEINE Begrüßungszeile, KEINE Grußformel, KEINE Fragen, KEINE Preise, KEINE Termine oder Zusagen.`,
 		`7. fremdes_gewerk: true NUR, wenn die angefragten Arbeiten eindeutig und vollständig zu einem anderen Gewerk gehören und nicht zu "${text(c.gewerk_name || c.gewerk)}" (z. B. Heizung oder Wärmepumpe bei einem Trockenbauer). Gehört auch nur ein Teil zum eigenen Gewerk, oder ist es unklar: false. Die Hinweise des Betriebs gehen vor (dort genannte Leistungen gehören zum Betrieb).`,
 		'8. passendes_gewerk: bei fremdes_gewerk das passende Gewerk in 1-3 Wörtern (z. B. "Heizung und Sanitär", "Elektro"), sonst "".',
 		'grund: ein kurzer Satz, warum (k)eine Anfrage.',
@@ -349,6 +349,8 @@ function kiErgebnis(antwort, cfg) {
 	let einleitung = sauber(j.einleitung, 600);
 	// Schutz: keine Preise, keine Fragen, keine Links im KI-Teil (sonst neutraler Standardsatz).
 	if (/(€|\beur\b|\beuro\b|https?:|www\.|\?)/i.test(einleitung) || /\d{2,}/.test(einleitung)) einleitung = '';
+	// Der Betrieb schreibt in der Wir-Form: Ich-Form → neutraler Standardsatz.
+	if (/(?<!\p{L})(ich|mich|mir|mein|meine|meinen|meinem|meiner|meines)(?!\p{L})/iu.test(einleitung)) einleitung = '';
 	const name = sauber(j.name, 60);
 	const passend = sauber(j.passendes_gewerk, 60);
 	return {
@@ -458,9 +460,29 @@ function anredeName({ ki, absender_name, mail_text }) {
 	return istPerson(a) ? a : '';
 }
 
+/** Einleitungs- und Schlusssatz der Rückfrage je Runde (erste Rückfrage, zweite, ab der dritten). */
+function rueckfrageSaetze({ runde, eine, en, du }) {
+	if (!runde) {
+		return en ? ['So that we can prepare a suitable offer, we still need a few details:', 'Thank you in advance.']
+			: du ? ['Damit wir dir ein passendes Angebot machen können, brauchen wir noch ein paar Angaben:', 'Vielen Dank vorab!']
+				: ['Damit wir Ihnen ein passendes Angebot erstellen können, benötigen wir noch ein paar Angaben:', 'Vielen Dank vorab für Ihre Rückmeldung.'];
+	}
+	if (runde === 1) {
+		return en ? [eine ? 'There is just one more detail we need:' : 'There are still a few details we need:', 'As soon as we have this, we can prepare your offer.']
+			: du ? [eine ? 'Eine Angabe fehlt uns allerdings noch:' : 'Ein paar Angaben fehlen uns allerdings noch:', 'Sobald wir das haben, können wir dein Angebot vorbereiten.']
+				: [eine ? 'Eine Angabe fehlt uns allerdings noch:' : 'Ein paar Angaben fehlen uns allerdings noch:', 'Sobald wir das haben, können wir Ihr Angebot vorbereiten.'];
+	}
+	return en ? ['Finally, we only need the following:', 'Then we will have everything we need.']
+		: du ? ['Zum Schluss bräuchten wir nur noch Folgendes:', 'Dann haben wir alles beisammen.']
+			: ['Zum Schluss bräuchten wir nur noch Folgendes:', 'Dann haben wir alles beisammen.'];
+}
+
 function entwurf({ cfg, ki, absender_name, mail_text, vorher }) {
 	const c = cfg;
-	const f = fehlende(c, ki.angaben, vorherOffen(vorher));
+	const offen = vorherOffen(vorher);
+	const f = fehlende(c, ki.angaben, offen);
+	// Runde: 0 = erste Antwort, 1 = Antwort auf die erste Rückfrage, 2+ = weitere Runden. Jede Runde klingt anders.
+	const runde = offen ? Math.max(1, Number(vorher.nachfass_nr || 0) + 1) : 0;
 	// Fremdes Gewerk: kein Entwurf, die Mail bekommt nur das Label.
 	if (ki.fremdes_gewerk) return { art: ANFRAGE_STATUS.FREMD, fragen: [], text: '', html: '', fehlende_pflicht: [], fehlende_optional: [] };
 	const art = f.pflicht.length ? ANFRAGE_STATUS.RUECKFRAGE : ANFRAGE_STATUS.ANTWORT;
@@ -469,14 +491,18 @@ function entwurf({ cfg, ki, absender_name, mail_text, vorher }) {
 	const du = c.anrede_stil === 'Du';
 	const vorname = name.split(' ')[0];
 	const gruss = en ? (name ? `Dear ${name},` : 'Hello,') : du ? (vorname ? `Hallo ${vorname},` : 'Hallo,') : (name ? `Guten Tag ${name},` : 'Guten Tag,');
-	const roh = ki.einleitung || (en ? 'Thank you for your enquiry.' : du ? 'vielen Dank für deine Anfrage.' : 'vielen Dank für Ihre Anfrage.');
+	const roh = ki.einleitung || (runde
+		? (en ? 'Thank you for getting back to us.' : du ? 'vielen Dank für deine Rückmeldung.' : 'vielen Dank für Ihre Rückmeldung.')
+		: (en ? 'Thank you for your enquiry.' : du ? 'vielen Dank für deine Anfrage.' : 'vielen Dank für Ihre Anfrage.'));
 	// Nach "Guten Tag …," geht es im Deutschen klein weiter, im Englischen groß.
 	const einl = en ? roh.charAt(0).toUpperCase() + roh.slice(1) : roh.charAt(0).toLowerCase() + roh.slice(1);
 	const t = [gruss, '', einl];
-	const fragen = art === ANFRAGE_STATUS.RUECKFRAGE ? f.fragen.map((a) => frageFuer(a, c)) : [];
+	// Ab der zweiten Rückfrage nur noch die fehlenden Pflichtangaben (freiwillige Angaben wurden schon einmal erfragt).
+	const fragen = art === ANFRAGE_STATUS.RUECKFRAGE ? (runde ? f.pflicht.slice(0, MAX_FRAGEN) : f.fragen).map((a) => frageFuer(a, c)) : [];
 	if (fragen.length) {
-		t.push('', en ? 'So that we can prepare a suitable offer, we still need a few details:' : du ? 'Damit wir dir ein passendes Angebot machen können, brauchen wir noch ein paar Angaben:' : 'Damit wir Ihnen ein passendes Angebot erstellen können, benötigen wir noch ein paar Angaben:', '', ...fragen.map((q) => `- ${q}`));
-		t.push('', en ? 'Thank you in advance.' : du ? 'Vielen Dank vorab!' : 'Vielen Dank vorab für Ihre Rückmeldung.');
+		const [vor, nach] = rueckfrageSaetze({ runde, eine: fragen.length === 1, en, du });
+		t.push('', vor, '', ...fragen.map((q) => `- ${q}`));
+		t.push('', nach);
 	} else {
 		t.push('', en ? 'We have everything we need for now and will get back to you shortly.' : du ? 'Damit haben wir alles, was wir für den Moment brauchen. Wir melden uns zeitnah bei dir.' : 'Damit haben wir alle Angaben, die wir für den Moment benötigen. Wir melden uns zeitnah bei Ihnen.');
 	}
@@ -519,4 +545,4 @@ function nachfassZusatz(cfg) {
 }
 
 
-module.exports = { TYP, ANFRAGE_STATUS, PROP_HB, MAX_FRAGEN, SCHEMA, maskieren, kundeLaden, seitFuer, seitMerken, cfgLesen, begriffFinden, istAgentenMail, mailText, einordnen, externeEmpfaenger, angebotZeile, kiAuftrag, kiErgebnis, fehlende, istPerson, grussName, anredeName, entwurf, anfrageZeile, nachfassZusatz, loeschenAb };
+module.exports = { TYP, ANFRAGE_STATUS, PROP_HB, MAX_FRAGEN, SCHEMA, maskieren, kundeLaden, seitFuer, seitMerken, cfgLesen, begriffFinden, istAgentenMail, mailText, einordnen, externeEmpfaenger, angebotZeile, kiAuftrag, kiErgebnis, fehlende, vorherOffen, rueckfrageSaetze, istPerson, grussName, anredeName, entwurf, anfrageZeile, nachfassZusatz, loeschenAb };

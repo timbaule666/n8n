@@ -84,4 +84,25 @@ function angebot({ status, grund, nachgefasst }) {
 	return '';
 }
 
-module.exports = { LABELS, MAX_AGENT_LABELS, namen, alle, fehlende, kategorien, anfrage, angebot };
+const ANFRAGE_LABELS = Object.freeze(['anfrage_rueckfrage', 'anfrage_vollstaendig', 'fremdes_gewerk', 'dringend', 'pruefen']);
+
+/**
+ * Ältere Mails im selben Verlauf: Anfrage-Labels des Agenten entfernen, damit der Verlauf in Outlook nur den aktuellen
+ * Stand zeigt (z. B. nur noch „Anfrage – vollständig“ statt „vollständig“ + „Rückfrage“). Eigene Labels des Betriebs
+ * und Angebots-Labels bleiben. Nur Mails, an denen sich etwas ändert.
+ */
+function verlaufZiele(cfg, mails, aktuellId) {
+	const n = namen(cfg);
+	const weg = new Set(ANFRAGE_LABELS.flatMap((k) => [n[k], LABELS[k][0]]).filter(Boolean).map((x) => x.trim().toLowerCase()));
+	return (Array.isArray(mails) ? mails : [])
+		.filter((m) => m && m.id && m.id !== aktuellId)
+		.map((m) => {
+			const vorher = (Array.isArray(m.categories) ? m.categories : []).map(text);
+			const categories = vorher.filter((x) => x.trim() && !weg.has(x.trim().toLowerCase()));
+			return { id: String(m.id), categories, geaendert: categories.length !== vorher.length };
+		})
+		.filter((z) => z.geaendert)
+		.map(({ id, categories }) => ({ id, categories }));
+}
+
+module.exports = { LABELS, ANFRAGE_LABELS, MAX_AGENT_LABELS, namen, alle, fehlende, kategorien, anfrage, angebot, verlaufZiele };
